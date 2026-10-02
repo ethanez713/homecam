@@ -51,4 +51,18 @@ class ResponseAuditTest {
         )
         assertTrue("the chain still verifies", log.verify().valid)
     }
+
+    @Test
+    fun aResponseActionNamesTheViewerThatCausedIt() = runTest {
+        log.record(
+            AuditEvent.Kind.RESPONSE_ACTION,
+            viewerFingerprint = "AB3D-5FGH-7JKM", viewerLabel = "Pocket phone", sourceIp = "100.64.0.21",
+            detail = "siren",
+        )
+
+        val row = database.audit().all().single { it.detail == "siren" }
+        assertTrue(row.viewerFingerprint == "AB3D-5FGH-7JKM" && row.viewerLabel == "Pocket phone")
+        assertTrue(row.sourceIp == "100.64.0.21")
+        assertTrue("the chain still verifies", log.verify().valid)
+    }
 }
