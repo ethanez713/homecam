@@ -2,17 +2,13 @@ package com.homecam.app.camera
 
 import android.content.Context
 import com.homecam.app.AppGraph
-import com.homecam.core.health.TailnetAddress
+import com.homecam.app.net.Tailnet
 import com.homecam.core.health.TailnetAlert
 import com.homecam.core.health.TailnetAlertPolicy
-import java.net.NetworkInterface
-import java.net.SocketException
 
 /**
- * Reads the camera phone's own Tailscale and feeds [TailnetAlertPolicy]. Present means
- * an up interface named `tun*` or `tailscale*` that carries a tailnet address. If the
- * interfaces cannot be listed, the sample is skipped: not knowing is not the same as
- * absent. The policy's seen and announced-down flags are stored in a private
+ * Reads the camera phone's own Tailscale and feeds [TailnetAlertPolicy]. A reading of
+ * unknown skips the sample. The policy's seen and announced-down flags are stored in a private
  * preferences file.
  */
 class TailnetMonitor(
@@ -26,7 +22,7 @@ class TailnetMonitor(
     private var reportedPresent: Boolean? = null
 
     fun sample() {
-        val present = readPresent() ?: return
+        val present = Tailnet.present() ?: return
         if (reportedPresent != present) {
             reportedPresent = present
             graph.diagnostics.tailnet(present)
@@ -47,29 +43,6 @@ class TailnetMonitor(
         storedSeen = policy.seen
         storedAnnouncedDown = policy.announcedDown
     }
-
-    private fun readPresent(): Boolean? = try {
-        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
-        var present = false
-        for (iface in interfaces) {
-            if (!iface.isUp || !tailnetName(iface.name)) continue
-            val addresses = iface.inetAddresses ?: continue
-            for (address in addresses) {
-                val bytes = address?.address ?: continue
-                if (TailnetAddress.isTailnet(bytes)) {
-                    present = true
-                    break
-                }
-            }
-            if (present) break
-        }
-        present
-    } catch (_: SocketException) {
-        null
-    }
-
-    private fun tailnetName(name: String?): Boolean =
-        name != null && (name.startsWith("tun") || name.startsWith("tailscale"))
 
     private companion object {
         const val PREFS = "homecam.tailnet"
