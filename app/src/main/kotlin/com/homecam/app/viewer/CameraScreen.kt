@@ -1,6 +1,7 @@
 package com.homecam.app.viewer
 
 import android.Manifest
+import android.content.Context
 import android.os.Build
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,6 +59,7 @@ import com.homecam.core.retention.RetentionPlanner
 import com.homecam.core.sound.SoundClasses
 import com.homecam.app.net.CameraLink
 import com.homecam.app.net.ClipHistoryPage
+import com.homecam.app.net.Tailnet
 import com.homecam.proto.Capabilities
 import com.homecam.proto.Clip
 import com.homecam.proto.SettingsSnapshot
@@ -68,13 +70,17 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "CameraScreen"
+private const val TAILSCALE_WAIT_MS = 6_000L
+private const val TAILSCALE_POLL_MS = 500L
 
 /**
  * Everything the viewer does with one camera, over **one** connection. The tabs are views
@@ -90,8 +96,8 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
     var attempt by remember(camera.fingerprint) { mutableIntStateOf(0) }
     // A live session left running behind another app holds a voice-communication audio stream,
     // and while one is active Android sends the volume keys to the call stream instead of media.
-    val foreground = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value
-        .isAtLeast(Lifecycle.State.STARTED)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val foreground = lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)
     var tab by remember(camera.fingerprint, openAtMs) { mutableStateOf(if (openAtMs != null) CameraTab.CLIPS else CameraTab.LIVE) }
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { kotlinx.coroutines.delay(TOAST_MS); toast = null } }
@@ -152,10 +158,30 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
     val sessionToClose = session
     DisposableEffect(sessionToClose) { onDispose { sessionToClose?.close() } }
 
+    suspend fun turnOnTailscale() {
+        val failed = state
+        state = LiveState.Locating(camera.alias)
+        runCatching { Tailnet.requestConnect(context) }.onFailure { Log.w(TAG, "tailscale connect request", it) }
+        val cameUp = withTimeoutOrNull(TAILSCALE_WAIT_MS) {
+            while (Tailnet.present() != true) delay(TAILSCALE_POLL_MS)
+        } != null
+        if (cameUp) {
+            attempt++
+        } else if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            // Coming back from Tailscale restarts the connection; this covers not leaving.
+            state = failed
+            runCatching { Tailnet.open(context) }.onFailure { Log.w(TAG, "open tailscale", it) }
+        }
+    }
+
     LaunchedEffect(camera.fingerprint, attempt, foreground) {
         if (!foreground) return@LaunchedEffect
         runCatching {
-            val address = node.locate(camera) ?: error(notAnswering(camera))
+            val address = node.locate(camera)
+            if (address == null) {
+                state = unreachable(context, camera)
+                return@runCatching
+            }
             state = LiveState.Connecting(address.host, address.port)
             val client = node.connect(camera)
             val opened = ViewerSession(context, client)
@@ -512,6 +538,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                 onRetry = { attempt++ },
                 onTurnOffPrivacy = { scope.launch { turnPrivacyOff() } },
                 onSetRemoteAddress = { editingRemote = true },
+                onTurnOnTailscale = { scope.launch { turnOnTailscale() } },
                 onBack = onExit,
                 onFocus = { x, y ->
                     open?.let { session ->
@@ -936,6 +963,16 @@ private class ClipTransfers(private val scope: kotlinx.coroutines.CoroutineScope
         return transfer
     }
 }
+
+private fun unreachable(context: Context, camera: CameraEntity): LiveState.Failed =
+    if (camera.remoteHost.isNotBlank() && Tailnet.present() == false && Tailnet.installed(context)) {
+        LiveState.Failed(
+            "${camera.alias} is not answering on this network, and reaching it at ${camera.remoteHost} needs Tailscale.",
+            tailscaleOff = true,
+        )
+    } else {
+        LiveState.Failed(notAnswering(camera))
+    }
 
 /**
  * Off the home network the remote address is the only way to the camera, and the Settings

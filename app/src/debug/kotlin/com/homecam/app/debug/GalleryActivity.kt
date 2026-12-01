@@ -250,6 +250,16 @@ private fun Screen(name: String) {
                 null, {},
             )
         }
+        "live_tailscale_off" -> Shell(CameraTab.LIVE) {
+            LiveScreen(
+                LiveState.Failed(
+                    "Front door is not answering on this network, and reaching it at front-door.example.ts.net " +
+                        "needs Tailscale.",
+                    tailscaleOff = true,
+                ),
+                null, {}, onSetRemoteAddress = {},
+            )
+        }
         "clips" -> Shell(CameraTab.CLIPS) { Clips(null) }
         "clips_speed" -> Shell(CameraTab.CLIPS) { Clips(null, speed = 4f) }
         "player" -> Shell(CameraTab.CLIPS) {

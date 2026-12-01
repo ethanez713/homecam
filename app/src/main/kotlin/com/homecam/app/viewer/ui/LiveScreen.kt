@@ -79,7 +79,7 @@ sealed interface LiveState {
         /** Every lens track in the session, keyed by lens id. [video] is the primary picture. */
         val videos: Map<String, VideoTrack> = emptyMap(),
     ) : LiveState
-    data class Failed(val message: String) : LiveState
+    data class Failed(val message: String, val tailscaleOff: Boolean = false) : LiveState
     data object Privacy : LiveState
 }
 
@@ -120,6 +120,8 @@ fun LiveScreen(
     onTurnOffPrivacy: () -> Unit = {},
     /** Offered when the connection fails: the address lives on this phone, so it needs no camera. */
     onSetRemoteAddress: (() -> Unit)? = null,
+    /** The fix offered when [LiveState.Failed.tailscaleOff]. */
+    onTurnOnTailscale: () -> Unit = {},
     /** Leaves the camera; drawn only where the shell's own bar is not, in landscape. */
     onBack: () -> Unit = {},
     /** Lens ids currently on screen. Hiding one stops its sender; recording continues. */
@@ -133,12 +135,17 @@ fun LiveScreen(
         is LiveState.Locating -> EmptyState("Finding ${state.alias}", busy = true)
         is LiveState.Connecting -> EmptyState("Connecting", detail = "${state.host}:${state.port}", busy = true)
         is LiveState.Failed -> EmptyState(
-            line = "Not connected",
+            line = if (state.tailscaleOff) "Tailscale is off on this phone" else "Not connected",
             detail = state.message,
             icon = R.drawable.lucide_circle_alert,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                PrimaryButton("Try again", onRetry, icon = R.drawable.lucide_refresh_cw)
+                if (state.tailscaleOff) {
+                    PrimaryButton("Turn on Tailscale", onTurnOnTailscale)
+                    QuietButton("Try again", onRetry)
+                } else {
+                    PrimaryButton("Try again", onRetry, icon = R.drawable.lucide_refresh_cw)
+                }
                 if (onSetRemoteAddress != null) QuietButton("Set remote address", onSetRemoteAddress)
             }
         }
