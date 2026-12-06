@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.homecam.app.camera.ui.AuditScreen
 import com.homecam.app.camera.ui.CameraHomeScreen
+import com.homecam.app.camera.ui.DoorLockConnection
 import com.homecam.app.camera.ui.PairingScreen
 import com.homecam.app.camera.ui.RosterScreen
 import com.homecam.app.data.CameraEntity
@@ -300,6 +301,11 @@ private fun Screen(name: String) {
         "pair_failed" -> PairConfirmScreen(PairState.Failed("That code has expired or was already used. Start pairing again on the camera."), {}, {}, {})
         "cam_home" -> CameraHome(null)
         "cam_home_live" -> CameraHome("Samsung SM-S938U")
+        "cam_home_no_lock" -> CameraHome(null, DoorLockConnection.Absent)
+        "cam_home_lock" -> CameraHome(null, DoorLockConnection.Ready)
+        "cam_home_lock_connected" -> CameraHome(null, DoorLockConnection.Connected)
+        "cam_home_lock_denied" -> CameraHome(null, DoorLockConnection.Denied)
+        "cam_home_lock_failed" -> CameraHome(null, DoorLockConnection.Failed)
         "cam_pair" -> PairingScreen(null, null, {}, {}, {})
         "cam_pair_phrase" -> PairingScreen(null, "7K3M-9QXT", {}, {}, {})
         "cam_roster" -> RosterScreen(
@@ -326,7 +332,7 @@ private fun Settings(snapshot: SettingsSnapshot, remote: String, gestureUnlock: 
 }
 
 @Composable
-private fun CameraHome(watcher: String?) {
+private fun CameraHome(watcher: String?, doorLock: DoorLockConnection = DoorLockConnection.Absent) {
     CameraHomeScreen(
         alias = "Front door", accessCount = 2, liveViewerLabel = watcher, serving = true, armed = true,
         autoRotate = true, onAutoRotate = {},
@@ -335,6 +341,7 @@ private fun CameraHome(watcher: String?) {
         onManage = {}, onPair = {}, onLog = {}, onNetwork = {},
         lenses = sampleLenses, lens = "back-wide",
         canDrawOverlays = watcher == null,
+        doorLockPreview = doorLock,
     )
 }
 

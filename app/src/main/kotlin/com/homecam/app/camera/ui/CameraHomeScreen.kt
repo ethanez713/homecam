@@ -87,6 +87,7 @@ fun CameraHomeScreen(
     onSwitchRole: () -> Unit = {},
     canDrawOverlays: Boolean = true,
     onAllowOverlay: () -> Unit = {},
+    doorLockPreview: DoorLockConnection? = null,
 ) {
     Column(Modifier.fillMaxSize()) {
         TopBar(alias, subtitle = "This phone is the camera", subtitleIsData = false) {
@@ -176,6 +177,8 @@ fun CameraHomeScreen(
             }
             Spacer(Modifier.height(12.dp))
             PrimaryButton("Pair a device", onPair, Modifier.fillMaxWidth(), icon = R.drawable.lucide_qr_code)
+
+            DoorLockSection(doorLockPreview)
 
             if (!canDrawOverlays) {
                 Eyebrow("Needs attention")
