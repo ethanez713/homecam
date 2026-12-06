@@ -65,6 +65,7 @@ ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
     implementation(project(":core"))
+    findProject(":lockdriver")?.let { implementation(it) }
 
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
