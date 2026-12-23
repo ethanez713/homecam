@@ -554,6 +554,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                 var downloadProgress by remember(open) { mutableStateOf<com.homecam.core.media.DownloadProgress?>(null) }
                 var speed by remember { mutableFloatStateOf(1f) }
                 val transfers = remember(open) { ClipTransfers(scope) }
+                val clipCache = remember { ClipCache(java.io.File(context.cacheDir, "clips")) }
                 val arrived = remember(open) { java.util.concurrent.ConcurrentHashMap<String, Long>() }
                 val waiting = remember(open) { WaitingClip() }
                 var playSerial by remember(open) { mutableIntStateOf(0) }
@@ -569,10 +570,8 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                 } ?: false
 
                 suspend fun fetch(session: ViewerSession, clip: com.homecam.proto.Clip, prefetch: Boolean): java.io.File {
-                    val file = java.io.File(context.cacheDir, "clips/${clip.id}.mp4")
-                    val cached = file.isFile && file.length() > 0L &&
-                        (clip.sizeBytes <= 0L || file.length() == clip.sizeBytes)
-                    if (cached) return file
+                    clipCache.hit(clip.id, clip.sizeBytes)?.let { return it }
+                    val file = clipCache.file(clip.id)
                     file.delete()
                     val part = java.io.File(file.parentFile, "${file.name}.part")
                     val started = System.nanoTime()
@@ -589,6 +588,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                             )
                         }
                         if (!part.renameTo(file)) throw java.io.IOException("could not store clip ${clip.id}")
+                        clipCache.trim(file)
                         graph.viewerDiagnostics.clipFetch(
                             clip.id,
                             file.length(),
