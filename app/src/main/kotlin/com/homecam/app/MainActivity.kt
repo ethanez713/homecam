@@ -30,17 +30,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val roles = RoleStore(this)
-        openRequest = requestFrom(intent)
+        // A rebuilt activity still holds the intent it was first opened with.
+        if (savedInstanceState == null) openRequest = requestFrom(intent)
         setContent {
             HomecamTheme {
                 // The paper runs under the system bars; only the content keeps clear of them.
                 Surface(Modifier.fillMaxSize()) { Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                     var role by remember { mutableStateOf(roles.role) }
-                    // Leaving the camera role stops its foreground service; both stores
+                    // Leaving a role stops its foreground service; both stores
                     // (this phone's identity, its pairings) survive the switch, so a
                     // repurposed phone keeps who it already trusts.
                     val switchRole = {
-                        if (role == Role.CAMERA) CameraService.stop(this@MainActivity)
+                        when (role) {
+                            Role.CAMERA -> CameraService.stop(this@MainActivity)
+                            Role.VIEWER -> AlertSubscriber.stop(this@MainActivity)
+                            null -> Unit
+                        }
                         roles.role = null
                         role = null
                     }
