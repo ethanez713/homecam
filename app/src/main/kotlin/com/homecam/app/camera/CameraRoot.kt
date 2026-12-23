@@ -3,6 +3,7 @@ package com.homecam.app.camera
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -242,8 +243,12 @@ private fun CameraContent(onSwitchRole: () -> Unit) {
         CameraScreen.PAIRING -> PairingScreen(
             session = pairing,
             verificationPhrase = pairingPhrase,
-            onStart = { node.startPairing(com.homecam.app.net.Signaling.DEFAULT_PORT) },
-            onCancel = { node.cancelPairing(); screen = CameraScreen.HOME },
+            onStart = {
+                if (node.startPairing(com.homecam.app.net.Signaling.DEFAULT_PORT) == null) {
+                    Toast.makeText(context, "This phone is not on a network, so nothing can pair with it", Toast.LENGTH_LONG).show()
+                }
+            },
+            onCancel = { node.cancelPairing(); node.acknowledgePhrase(); screen = CameraScreen.HOME },
             onDone = { node.acknowledgePhrase(); screen = CameraScreen.HOME },
         )
 
