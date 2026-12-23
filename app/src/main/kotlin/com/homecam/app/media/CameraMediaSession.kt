@@ -243,6 +243,9 @@ class CameraMediaSession(
         }
     }
 
+    /** Off sends silence at once. A session that opened with the microphone off has no audio to turn on. */
+    fun setMicrophoneEnabled(enabled: Boolean) { audioTrack?.setEnabled(enabled) }
+
     private fun createOffer() {
         val connection = connection ?: return
         connection.createOffer(

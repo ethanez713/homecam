@@ -69,6 +69,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -141,7 +142,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
      * "busy" when you pick up your own phone is a camera you stop trusting to be there;
      * the displaced viewer gets SESSION_REPLACED, which says what happened.
      */
-    private var live: LiveSession? = null
+    private val liveLock = Mutex()
+    @Volatile private var live: LiveSession? = null
     private var liveRequestWidth = 0
     private var liveRequestHeight = 0
 
@@ -968,7 +970,10 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             graph.settings.settings
                 .map { it.microphone to it.soundDetection.enabled }
                 .distinctUntilChanged()
-                .collect { audioDetection.sync() }
+                .collect { (microphone, _) ->
+                    live?.media?.setMicrophoneEnabled(microphone)
+                    audioDetection.sync()
+                }
         }
     }
 
@@ -997,6 +1002,12 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     // ------------------------------------------------------- MediaController
 
     override suspend fun startSession(connectionId: String, config: SessionConfig): SessionStatus {
+        val viewerFingerprint = liveLock.withLock { openLive(connectionId, config) }
+        return sessionStatus(viewerFingerprint)
+    }
+
+    /** Holds [liveLock], so a session that privacy mode or a revoke must end is either refused here or visible to them. */
+    private suspend fun openLive(connectionId: String, config: SessionConfig): String {
         refusePrivate()
         val peer = server?.connection(connectionId) ?: throw IllegalStateException("the connection is gone")
         val viewerFingerprint = peer.viewer?.shortFingerprint.orEmpty()
@@ -1019,8 +1030,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         if (!admitted) throw IllegalStateException("viewer $viewerFingerprint is not admitted")
 
         val previous = live
-        if (previous?.peer === peer) endLive(Bye.Reason.HANGUP, "new lens set", previous)
-        else endLive(Bye.Reason.SESSION_REPLACED, "replaced by $viewerFingerprint")
+        if (previous?.peer === peer) closeLive(Bye.Reason.HANGUP, "new lens set", previous)
+        else closeLive(Bye.Reason.SESSION_REPLACED, "replaced by $viewerFingerprint")
 
         val opened = arrayOfNulls<LiveSession>(1)
         val primaryId = LensSelections.primaryOf(graph.settings.current)
@@ -1049,7 +1060,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         live = session
         // A revoke during setup closed the socket before this session was visible to its teardown.
         if (!peer.socket.isOpen) {
-            endLive(Bye.Reason.REVOKED, "viewer gone during setup")
+            closeLive(Bye.Reason.REVOKED, "viewer gone during setup")
             throw IllegalStateException("viewer $viewerFingerprint disconnected during setup")
         }
         media.start(
@@ -1062,12 +1073,15 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         graph.diagnostics.liveStart(media.id, listOfNotNull(primaryId, secondaryId))
         logLiveStats(session)
         throttle.onSessionOpen()
+        // A size is asked for per session; the last viewer's does not carry over.
+        liveRequestWidth = 0
+        liveRequestHeight = 0
         applyLiveScale()
         powerSaving.release(PowerSavingReason.VIEWER)
         audioDetection.setLive(true)
         showLive(peer.label)
         alerts.onSessionStarted(peer.label, viewerFingerprint)
-        return sessionStatus(viewerFingerprint)
+        return viewerFingerprint
     }
 
     /** A frozen live picture is otherwise undiagnosable afterwards: was the camera sending? */
@@ -1477,7 +1491,9 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     }
 
     override fun onClosed(session: SignalingServer.PeerSession, reason: Bye.Reason) {
-        if (live?.peer === session) graph.scope.launch { endLive(reason, "connection closed") }
+        graph.scope.launch {
+            liveLock.withLock { if (live?.peer === session) closeLive(reason, "connection closed") }
+        }
     }
 
     private fun privacyOn(): Boolean = ::graph.isInitialized && graph.settings.current.privacyMode
@@ -1557,8 +1573,12 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     fun deliveredFrames(): Long =
         if (::primary.isInitialized) pipelines().sumOf { it.capture.frameCount } else 0L
 
-    private suspend fun endLive(reason: Bye.Reason, detail: String, expected: LiveSession? = live) {
-        val ending = expected ?: return
+    private suspend fun endLive(reason: Bye.Reason, detail: String, expected: LiveSession? = null) =
+        liveLock.withLock { closeLive(reason, detail, expected) }
+
+    /** Ends [expected], or whichever session is live when none is named. The caller holds [liveLock]. */
+    private suspend fun closeLive(reason: Bye.Reason, detail: String, expected: LiveSession? = null) {
+        val ending = expected ?: live ?: return
         if (live !== ending) return
         live = null
         graph.diagnostics.liveEnd(ending.media.id, reason.name, detail, System.currentTimeMillis() - ending.startedAtMs)
