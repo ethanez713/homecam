@@ -348,7 +348,7 @@ class CameraLink(private val peer: RpcPeer) {
                     RpcMessage.Service.MEDIA,
                     Controls.Media.CLIP_DATA,
                     ClipData.newBuilder().setClipId(id).build().toByteString(),
-                    timeoutMs = CLIP_DOWNLOAD_TIMEOUT_MS,
+                    silenceMs = CLIP_DOWNLOAD_SILENCE_MS,
                 ) { chunk ->
                     out.write(ClipData.parseFrom(chunk).chunk.toByteArray())
                     onReceived(destination.length())
@@ -438,7 +438,7 @@ class CameraLink(private val peer: RpcPeer) {
         // Verifying the chain rehashes the whole log, which on a camera that has been up
         // for weeks is thousands of rows.
         const val AUDIT_TIMEOUT_MS = 30_000L
-        const val CLIP_DOWNLOAD_TIMEOUT_MS = 120_000L
+        const val CLIP_DOWNLOAD_SILENCE_MS = 30_000L
         // Short, because an old camera that cannot answer expresses that as a timeout.
         const val CAPABILITY_TIMEOUT_MS = 5_000L
     }

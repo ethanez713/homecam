@@ -10,7 +10,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -27,6 +27,12 @@ class RpcException(val code: RpcError.Code, override val message: String) : Exce
 class RpcRemoteException(val code: RpcError.Code, override val message: String) : Exception(message)
 
 /**
+ * The other side did not answer in time. Not a [CancellationException], which is what
+ * `withTimeout` throws: a caller that lets cancellation pass would lose the failure in silence.
+ */
+class RpcTimeoutException : Exception("no answer in time")
+
+/**
  * Both directions of the DataChannel protocol: serves registered methods and correlates
  * replies to requests it made.
  *
@@ -39,7 +45,7 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
 
     private val handlers = HashMap<Long, RpcHandler>()
     private val pending = HashMap<Int, CompletableDeferred<RpcMessage>>()
-    private val streams = HashMap<Int, Channel<ByteString>>()
+    private val streams = HashMap<Int, InboundStream>()
     private val lock = Any()
     private val nextId = AtomicInteger(1)
 
@@ -72,7 +78,7 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
         synchronized(lock) { pending[id] = reply }
         try {
             send(envelope(RpcMessage.Type.REQUEST, service.number, control, id, payload))
-            val response = withTimeout(timeoutMs) { reply.await() }
+            val response = withTimeoutOrNull(timeoutMs) { reply.await() } ?: throw RpcTimeoutException()
             if (response.type == RpcMessage.Type.ERROR) {
                 val error = RpcError.parseFrom(response.payload)
                 throw RpcRemoteException(error.code, error.message)
@@ -88,20 +94,22 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
      * this coroutine, as each chunk arrives, and the call returns only after every chunk
      * that preceded the terminating RESPONSE or ERROR has been handled. Cancelling, timing
      * out, or [failAllPending] closes that queue; a chunk handler's failure stays here.
+     * It times out after [silenceMs] in which nothing arrived, however long the whole takes.
      */
     suspend fun requestStream(
         service: RpcMessage.Service,
         control: Int,
         payload: ByteString,
-        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        silenceMs: Long = DEFAULT_TIMEOUT_MS,
         onChunk: suspend (ByteString) -> Unit,
     ) {
         val id = nextId.getAndIncrement()
         val reply = CompletableDeferred<RpcMessage>()
-        val chunks = Channel<ByteString>(Channel.UNLIMITED)
+        val stream = InboundStream()
+        val chunks = stream.chunks
         synchronized(lock) {
             pending[id] = reply
-            streams[id] = chunks
+            streams[id] = stream
         }
         try {
             coroutineScope {
@@ -110,7 +118,7 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
                 }
                 try {
                     send(envelope(RpcMessage.Type.REQUEST, service.number, control, id, payload))
-                    val response = withTimeout(timeoutMs) { reply.await() }
+                    val response = stream.awaitEnd(reply, silenceMs)
                     chunks.close()
                     reading.join()
                     if (response.type == RpcMessage.Type.ERROR) {
@@ -140,7 +148,7 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
         )
         val (waiting, open) = synchronized(lock) {
             val waiting = pending.values.toList()
-            val open = streams.values.toList()
+            val open = streams.values.map { it.chunks }
             pending.clear()
             streams.clear()
             waiting to open
@@ -150,20 +158,34 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
     }
 
     private fun enqueue(message: RpcMessage) {
-        val channel = synchronized(lock) { streams[message.id] } ?: return
-        channel.trySend(message.payload)
+        val stream = synchronized(lock) { streams[message.id] } ?: return
+        stream.arrived.incrementAndGet()
+        stream.chunks.trySend(message.payload)
     }
 
     private fun complete(message: RpcMessage) {
         val channel: Channel<ByteString>?
         val waiting: CompletableDeferred<RpcMessage>?
         synchronized(lock) {
-            channel = streams.remove(message.id)
+            channel = streams.remove(message.id)?.chunks
             waiting = pending.remove(message.id)
         }
         // Closed before the waiter resumes, so it cannot block on a chunk that will never arrive.
         channel?.close()
         waiting?.complete(message)
+    }
+
+    private class InboundStream {
+        val chunks = Channel<ByteString>(Channel.UNLIMITED)
+        val arrived = AtomicInteger(0)
+
+        suspend fun awaitEnd(reply: CompletableDeferred<RpcMessage>, silenceMs: Long): RpcMessage {
+            while (true) {
+                val before = arrived.get()
+                withTimeoutOrNull(silenceMs) { reply.await() }?.let { return it }
+                if (arrived.get() == before) throw RpcTimeoutException()
+            }
+        }
     }
 
     private suspend fun serve(request: RpcMessage) {

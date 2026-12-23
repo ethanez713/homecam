@@ -5,6 +5,7 @@ import com.homecam.core.rpc.Controls
 import com.homecam.core.rpc.RpcException
 import com.homecam.core.rpc.RpcPeer
 import com.homecam.core.rpc.RpcRemoteException
+import com.homecam.core.rpc.RpcTimeoutException
 import com.homecam.proto.Armed
 import com.homecam.proto.RpcError
 import com.homecam.proto.RpcMessage
@@ -13,6 +14,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
@@ -75,7 +77,7 @@ class RpcPeerTest {
         try {
             link.viewer.request(RpcMessage.Service.SETTINGS, 9999, timeoutMs = 50)
             fail("expected a timeout, not a response")
-        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+        } catch (e: RpcTimeoutException) {
             // A newer viewer talking to an older camera must degrade, not error.
         }
     }
@@ -189,7 +191,7 @@ class RpcPeerTest {
                 RpcMessage.Service.MEDIA,
                 Controls.Media.CLIP_DATA,
                 ByteString.EMPTY,
-                timeoutMs = 60_000,
+                silenceMs = 60_000,
             ) { chunk ->
                 seen += chunk.byteAt(0).toInt()
                 if (seen.size == 1) {
@@ -224,7 +226,7 @@ class RpcPeerTest {
                 RpcMessage.Service.MEDIA,
                 Controls.Media.CLIP_DATA,
                 ByteString.EMPTY,
-                timeoutMs = 60_000,
+                silenceMs = 60_000,
             ) {
                 started.complete(Unit)
                 awaitCancellation()
@@ -252,7 +254,7 @@ class RpcPeerTest {
                     RpcMessage.Service.MEDIA,
                     Controls.Media.CLIP_DATA,
                     ByteString.EMPTY,
-                    timeoutMs = 60_000,
+                    silenceMs = 60_000,
                 ) { error("disk full") }
             }
         }
@@ -268,6 +270,30 @@ class RpcPeerTest {
     }
 
     @Test
+    fun `a slow stream lives as long as chunks keep arriving and times out when they stop`() = runTest {
+        lateinit var sent: RpcMessage
+        val peer = RpcPeer { sent = it }
+        var chunks = 0
+        val call = async {
+            runCatching {
+                peer.requestStream(
+                    RpcMessage.Service.MEDIA, Controls.Media.CLIP_DATA, ByteString.EMPTY, silenceMs = 1_000,
+                ) { chunks++ }
+            }
+        }
+        yield()
+        repeat(10) {
+            delay(900)
+            peer.onMessage(chunk(sent.id, it))
+        }
+        assertTrue("timed out while chunks were arriving", call.isActive)
+
+        val error = call.await().exceptionOrNull()
+        assertTrue("expected a timeout, got $error", error is RpcTimeoutException)
+        assertEquals(10, chunks)
+    }
+
+    @Test
     fun `failAllPending closes an in-flight stream`() = runTest {
         lateinit var sent: RpcMessage
         val peer = RpcPeer { sent = it }
@@ -277,7 +303,7 @@ class RpcPeerTest {
                     RpcMessage.Service.MEDIA,
                     Controls.Media.CLIP_DATA,
                     ByteString.EMPTY,
-                    timeoutMs = 60_000,
+                    silenceMs = 60_000,
                 ) { }
             }
         }
