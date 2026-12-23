@@ -1,4 +1,5 @@
 [versions]
+desugar = "2.1.5"
 agp = "9.3.2"
 kotlin = "2.4.10"
 ksp = "2.3.11"
@@ -21,6 +22,7 @@ junit = "4.13.2"
 androidxTestJunit = "1.3.0"
 
 [libraries]
+desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }

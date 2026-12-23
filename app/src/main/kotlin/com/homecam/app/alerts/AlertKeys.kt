@@ -5,6 +5,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
+import androidx.annotation.RequiresApi
 import com.homecam.core.crypto.AlertCrypto
 import com.homecam.core.crypto.P256
 import com.homecam.core.storage.PrivateFile
@@ -54,6 +55,7 @@ class AlertKeys(context: Context) {
         return fromFile()
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private fun fromKeystore(): Pair<PrivateKey, ByteArray>? = try {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         val existing = keyStore.getEntry(ALIAS, null) as? KeyStore.PrivateKeyEntry

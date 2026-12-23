@@ -8,6 +8,7 @@ import android.os.Build
 import android.util.Log
 import androidx.media3.common.Format
 import androidx.media3.common.util.MediaFormatUtil
+import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.muxer.FragmentedMp4Muxer
 import androidx.media3.muxer.MuxerUtil
@@ -47,7 +48,7 @@ import java.util.ArrayDeque
  * clip, and the clip then begins several seconds before the thing that triggered it —
  * which is where the useful part of a motion clip always is.
  */
-@UnstableApi
+@OptIn(UnstableApi::class)
 class ClipRecorder(
     private val clipsDir: File,
     config: Config = Config(),

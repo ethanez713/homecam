@@ -1,5 +1,6 @@
 package com.homecam.app.ui
 
+import java.util.Locale
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -27,7 +28,7 @@ fun formatBytes(bytes: Long): String {
     var value = bytes.toDouble()
     var unit = 0
     while (value >= 1024 && unit < units.lastIndex) { value /= 1024; unit++ }
-    return if (unit == 0) "$bytes B" else String.format("%.1f %s", value, units[unit])
+    return if (unit == 0) "$bytes B" else String.format(Locale.getDefault(), "%.1f %s", value, units[unit])
 }
 
 fun formatDuration(ms: Long): String {

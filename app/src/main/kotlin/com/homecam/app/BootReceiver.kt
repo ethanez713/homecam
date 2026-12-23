@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import com.homecam.app.alerts.AlertPreferences
@@ -80,20 +79,14 @@ class BootReceiver : BroadcastReceiver() {
 
         internal fun warnStopped(context: Context, whatStopped: String) {
             val manager = context.getSystemService(NotificationManager::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                manager.createNotificationChannel(
-                    NotificationChannel(CHANNEL, "Stopped", NotificationManager.IMPORTANCE_HIGH)
-                )
-            }
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Stopped", NotificationManager.IMPORTANCE_HIGH)
+            )
             val open = PendingIntent.getActivity(
                 context, 0, Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(context, CHANNEL)
-            } else {
-                @Suppress("DEPRECATION") Notification.Builder(context)
-            }
+            val builder = Notification.Builder(context, CHANNEL)
             manager.notify(
                 NOTIFICATION_ID,
                 builder.setContentTitle(whatStopped)

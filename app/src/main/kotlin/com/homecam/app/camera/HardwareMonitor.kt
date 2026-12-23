@@ -65,6 +65,7 @@ class HardwareMonitor(
     }
 
     fun stop() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val listener = thermalListener ?: return
         graph.app.getSystemService(PowerManager::class.java).removeThermalStatusListener(listener)
         thermalListener = null

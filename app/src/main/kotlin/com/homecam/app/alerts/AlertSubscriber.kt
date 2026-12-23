@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.os.Build
 import android.os.PowerManager
 import android.util.Base64
 import android.util.Log
@@ -187,11 +186,7 @@ class AlertSubscriber : LifecycleService() {
                 .putExtra(MainActivity.EXTRA_AT_MS, atMs),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, if (urgent) URGENT_CHANNEL else ALERT_CHANNEL)
-        } else {
-            @Suppress("DEPRECATION") Notification.Builder(this)
-        }
+        val builder = Notification.Builder(this, if (urgent) URGENT_CHANNEL else ALERT_CHANNEL)
         if (urgent) builder.setCategory(Notification.CATEGORY_ALARM)
         builder.setContentTitle(title)
             .setContentText(body)
@@ -210,11 +205,7 @@ class AlertSubscriber : LifecycleService() {
     }
 
     private fun statusNotification(): Notification {
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, STATUS_CHANNEL)
-        } else {
-            @Suppress("DEPRECATION") Notification.Builder(this)
-        }
+        val builder = Notification.Builder(this, STATUS_CHANNEL)
         return builder
             .setContentTitle("Alerts on")
             .setContentText("Listening for encrypted alerts from your cameras")
@@ -224,7 +215,6 @@ class AlertSubscriber : LifecycleService() {
     }
 
     private fun createChannels() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(ALERT_CHANNEL, "Alerts", NotificationManager.IMPORTANCE_HIGH)
@@ -268,11 +258,7 @@ class AlertSubscriber : LifecycleService() {
 
         fun start(context: Context) {
             val intent = Intent(context, AlertSubscriber::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         fun stop(context: Context) = context.stopService(Intent(context, AlertSubscriber::class.java))

@@ -330,8 +330,6 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
@@ -353,11 +351,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION") Notification.Builder(this)
-        }
+        val builder = Notification.Builder(this, CHANNEL_ID)
         return builder
             .setContentTitle(title)
             .setContentText(body)
@@ -378,7 +372,6 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             "Camera",
@@ -613,12 +606,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             ResumeCameraActivity.intent(this),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, PAUSED_CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH)
-        }
+        val builder = Notification.Builder(this, PAUSED_CHANNEL_ID)
         return builder
             .setContentTitle("Camera paused — tap to resume")
             .setContentText("The camera stopped producing frames.")
@@ -1697,11 +1685,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         private fun launch(context: Context, action: String?) {
             val intent = Intent(context, CameraService::class.java)
             if (action != null) intent.action = action
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         fun stop(context: Context) = context.stopService(Intent(context, CameraService::class.java))
