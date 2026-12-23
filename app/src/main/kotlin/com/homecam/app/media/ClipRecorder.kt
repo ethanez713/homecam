@@ -105,6 +105,9 @@ class ClipRecorder(
 
     var onClipWritten: ((Written) -> Unit)? = null
 
+    /** The encoder stopped working, and a new one is being asked for. */
+    var onEncoderFailed: ((Exception) -> Unit)? = null
+
     /**
      * Asked when a clip reaches [Config.maxClipMs]: the id of the segment that continues
      * it, or null to stop. The switch happens on a keyframe inside the encoder's own
@@ -159,9 +162,13 @@ class ClipRecorder(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, config.keyframeIntervalSeconds)
         }
         val codec = MediaCodec.createEncoderByType(mime)
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val surface = codec.createInputSurface()
-        codec.start()
+        val surface = try {
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.createInputSurface().also { codec.start() }
+        } catch (e: Exception) {
+            codec.release()
+            throw e
+        }
         encoder = codec
         encodingPortrait = portrait
 
@@ -182,12 +189,16 @@ class ClipRecorder(
         if (portrait == encodingPortrait) return
         synchronized(lock) {
             if (encoder == null || portrait == encodingPortrait) return
-            endClipLocked()
-            releaseEncoderLocked()
-            preRoll.clear()
-            formatForMuxer = null
-            startEncoderLocked(portrait)
+            restartEncoderLocked(portrait)
         }
+    }
+
+    private fun restartEncoderLocked(portrait: Boolean) {
+        endClipLocked()
+        releaseEncoderLocked()
+        preRoll.clear()
+        formatForMuxer = null
+        startEncoderLocked(portrait)
     }
 
     private fun releaseEncoderLocked() {
@@ -295,61 +306,64 @@ class ClipRecorder(
         }
     }
 
-    fun endClip(): Written? = synchronized(lock) {
-        val output = muxer ?: return null
-        val stream = muxerOutput
-        val file = currentClip
-        val id = currentId
-        muxer = null
-        muxerOutput = null
-        currentClip = null
-        currentId = null
-
-        runCatching { output.close() }.onFailure { Log.w(TAG, "muxer close", it) }
-        runCatching { stream?.close() }
-
-        if (file == null || id == null) return null
-        val duration = ((lastSampleUs - firstSampleUs) / 1000).toInt().coerceAtLeast(0)
-        Written(id, file, clipStartedAtMs, duration).also { onClipWritten?.invoke(it) }
-    }
+    fun endClip(): Written? = synchronized(lock) { endClipLocked() }
 
     fun stop() {
         endClip()
         synchronized(lock) {
             releaseEncoderLocked()
             preRoll.clear()
+            eglContext = null
         }
     }
 
     private fun drain(codec: MediaCodec) {
         val info = MediaCodec.BufferInfo()
-        while (true) {
-            if (synchronized(lock) { encoder } !== codec) return
-            val index = try {
-                codec.dequeueOutputBuffer(info, DRAIN_TIMEOUT_US)
+        while (synchronized(lock) { encoder } === codec) {
+            try {
+                drainOnce(codec, info)
             } catch (e: IllegalStateException) {
+                // Released under the drain is routine; still in use means the encoder died.
+                if (synchronized(lock) { encoder } === codec) replaceFailed(codec, e)
                 return
             }
-            // An orientation flip or stop() releases the codec from another thread, under
-            // the lock. Holding it for each dequeued buffer means that never lands between
-            // getOutputBuffer and releaseOutputBuffer, and a codec released since the dequeue
-            // has nothing more to give — its samples must not reach the next clip.
-            when {
-                index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> synchronized(lock) {
-                    if (encoder !== codec) return
-                    formatForMuxer = codec.outputFormat
-                }
+        }
+    }
 
-                index >= 0 -> synchronized(lock) {
-                    if (encoder !== codec) return
-                    val buffer = codec.getOutputBuffer(index)
-                    if (buffer != null && info.size > 0 &&
-                        info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
-                    ) {
-                        handleSampleLocked(buffer, info)
-                    }
-                    codec.releaseOutputBuffer(index, false)
-                }
+    /**
+     * An orientation flip or stop() releases the codec from another thread, under the lock.
+     * Holding it for each dequeued buffer means that never lands between getOutputBuffer and
+     * releaseOutputBuffer, and a codec released since the dequeue has nothing more to give:
+     * its samples must not reach the next clip.
+     */
+    private fun drainOnce(codec: MediaCodec, info: MediaCodec.BufferInfo) {
+        val index = codec.dequeueOutputBuffer(info, DRAIN_TIMEOUT_US)
+        synchronized(lock) {
+            if (encoder !== codec) return
+            if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) formatForMuxer = codec.outputFormat
+            if (index < 0) return
+            val buffer = codec.getOutputBuffer(index)
+            if (buffer != null && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                handleSampleLocked(buffer, info)
+            }
+            codec.releaseOutputBuffer(index, false)
+        }
+    }
+
+    /**
+     * An encoder that reports an error never produces another frame. Android takes one back
+     * when the codecs are wanted elsewhere, so it is asked for again until it is given.
+     */
+    private fun replaceFailed(failed: MediaCodec, cause: Exception) {
+        Log.e(TAG, "the encoder failed", cause)
+        onEncoderFailed?.invoke(cause)
+        while (true) {
+            Thread.sleep(ENCODER_RETRY_MS)
+            synchronized(lock) {
+                if (eglContext == null || (encoder != null && encoder !== failed)) return
+                runCatching { restartEncoderLocked(encodingPortrait) }
+                    .onSuccess { return }
+                    .onFailure { Log.w(TAG, "no encoder yet", it); releaseEncoderLocked() }
             }
         }
     }
@@ -407,8 +421,8 @@ class ClipRecorder(
         }.onFailure { Log.w(TAG, "sample dropped", it) }
     }
 
-    private fun endClipLocked() {
-        val output = muxer ?: return
+    private fun endClipLocked(): Written? {
+        val output = muxer ?: return null
         val stream = muxerOutput
         val file = currentClip
         val id = currentId
@@ -416,11 +430,13 @@ class ClipRecorder(
         muxerOutput = null
         currentClip = null
         currentId = null
-        runCatching { output.close(); stream?.close() }
-        if (file != null && id != null) {
-            val duration = ((lastSampleUs - firstSampleUs) / 1000).toInt().coerceAtLeast(0)
-            onClipWritten?.invoke(Written(id, file, clipStartedAtMs, duration))
-        }
+
+        runCatching { output.close() }.onFailure { Log.w(TAG, "muxer close", it) }
+        runCatching { stream?.close() }
+
+        if (file == null || id == null) return null
+        val duration = ((lastSampleUs - firstSampleUs) / 1000).toInt().coerceAtLeast(0)
+        return Written(id, file, clipStartedAtMs, duration).also { onClipWritten?.invoke(it) }
     }
 
     private companion object {
@@ -430,6 +446,7 @@ class ClipRecorder(
         const val HEVC_BITRATE_RATIO = 60
         const val METADATA_MIME = "application/x-homecam-detections"
         const val DRAIN_TIMEOUT_US = 100_000L
+        const val ENCODER_RETRY_MS = 1_000L
 
         private fun codecFor(config: Config): String =
             if (hasHardwareEncoder(HEVC, config.width, config.height)) HEVC else AVC

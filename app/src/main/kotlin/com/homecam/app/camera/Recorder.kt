@@ -57,6 +57,7 @@ class Recorder(
 
     init {
         recorder.nextSegmentId = { if (shouldKeepRecording()) UUID.randomUUID().toString() else null }
+        recorder.onEncoderFailed = { graph.diagnostics.error("encoder", it.message) }
         recorder.onClipWritten = { written ->
             val labels = labelsInClip.toList()
             labelsInClip.clear()
