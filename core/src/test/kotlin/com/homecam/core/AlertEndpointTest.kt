@@ -3,6 +3,8 @@ package com.homecam.core
 import com.homecam.core.crypto.AlertEndpoint
 import com.homecam.core.crypto.AlertEndpoint.Result
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AlertEndpointTest {
@@ -55,5 +57,13 @@ class AlertEndpointTest {
     fun `the host is what a person is shown`() {
         assertEquals("ntfy.sh", AlertEndpoint.hostOf("https://ntfy.sh"))
         assertEquals("", AlertEndpoint.hostOf("garbage"))
+    }
+
+    @Test
+    fun `a topic is one plain path segment`() {
+        assertTrue(AlertEndpoint.isTopic("hc-0123456789abcdef0123456789abcdef"))
+        listOf("", "a/b", "..", "a?b", "a b", "a\r\nX: y", "a".repeat(65)).forEach {
+            assertFalse(it, AlertEndpoint.isTopic(it))
+        }
     }
 }

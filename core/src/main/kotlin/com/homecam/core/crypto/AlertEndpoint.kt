@@ -11,6 +11,7 @@ import java.net.URI
  */
 object AlertEndpoint {
     const val MAX_LENGTH = 200
+    private val TOPIC = Regex("[A-Za-z0-9_-]{1,64}")
 
     sealed interface Result {
         data class Valid(val endpoint: String) : Result
@@ -34,6 +35,9 @@ object AlertEndpoint {
     }
 
     fun validOrNull(raw: String): String? = (check(raw) as? Result.Valid)?.endpoint
+
+    /** A topic becomes a path segment, so nothing that could change the path is one. */
+    fun isTopic(raw: String): Boolean = TOPIC.matches(raw)
 
     /** The host to show a person, so a surprising destination is visible. */
     fun hostOf(endpoint: String): String = runCatching { URI(endpoint).host }.getOrNull().orEmpty()

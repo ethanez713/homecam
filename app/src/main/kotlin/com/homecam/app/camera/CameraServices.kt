@@ -493,6 +493,9 @@ class CameraServices(
 
         peer.register(RpcMessage.Service.ACCESS, Controls.Access.ALERT_REGISTRATION) { request ->
             val registration = AlertRegistration.parseFrom(request.payload)
+            if (!AlertEndpoint.isTopic(registration.topic)) {
+                throw RpcException(RpcError.Code.INVALID_ARGUMENT, "alert topic refused")
+            }
             val endpoint = when (val checked = AlertEndpoint.check(registration.endpoint)) {
                 is AlertEndpoint.Result.Valid -> checked.endpoint
                 is AlertEndpoint.Result.Refused -> {
