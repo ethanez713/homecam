@@ -71,7 +71,8 @@ interface ClipDao {
     @Query("SELECT * FROM clips WHERE id = :id") suspend fun byId(id: String): ClipEntity?
     @Query("SELECT * FROM clips WHERE startedAtMs BETWEEN :sinceMs AND :untilMs ORDER BY startedAtMs DESC LIMIT :limit")
     suspend fun between(sinceMs: Long, untilMs: Long, limit: Int): List<ClipEntity>
+    @Query("SELECT startedAtMs, labels FROM clips WHERE startedAtMs BETWEEN :sinceMs AND :untilMs")
+    suspend fun labelsBetween(sinceMs: Long, untilMs: Long): List<ClipLabels>
     @Query("DELETE FROM clips WHERE id = :id") suspend fun delete(id: String)
     @Query("UPDATE clips SET pinned = :pinned WHERE id = :id") suspend fun setPinned(id: String, pinned: Boolean)
-    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM clips") fun observeTotalBytes(): Flow<Long>
 }

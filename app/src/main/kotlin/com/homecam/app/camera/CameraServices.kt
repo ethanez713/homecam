@@ -196,7 +196,7 @@ class CameraServices(
             val until = query.untilMs.takeIf { it > 0 } ?: System.currentTimeMillis()
             // One event per (clip × label), bucketed by local hour. TIMELINE places events
             // finer than that, inside the clip.
-            val eventTimes = graph.database.clips().between(query.sinceMs, until, MAX_CLIP_ROWS)
+            val eventTimes = graph.database.clips().labelsBetween(query.sinceMs, until)
                 .flatMap { clip ->
                     clip.labels.split(",").filter { it.isNotBlank() }.ifEmpty { listOf("motion") }
                         .map { clip.startedAtMs }

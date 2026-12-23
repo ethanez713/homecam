@@ -98,3 +98,6 @@ data class ClipEntity(
     val labels: String,
     @ColumnInfo(defaultValue = "''") val lensId: String = "",
 )
+
+/** What a count per hour needs from a clip, so that counting a month does not load every row whole. */
+data class ClipLabels(val startedAtMs: Long, val labels: String)
