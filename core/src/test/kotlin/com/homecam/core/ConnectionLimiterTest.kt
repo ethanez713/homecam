@@ -65,4 +65,16 @@ class ConnectionLimiterTest {
         coalescer.onReject("k", 500)
         assertEquals(Decision.Record, coalescer.onReject("k", 1_500))
     }
+
+    @Test
+    fun `sources that went quiet are forgotten, but not refusals still to be reported`() {
+        val coalescer = RejectionCoalescer(windowMs = 1_000)
+        repeat(50) { coalescer.onReject("10.0.0.$it", nowMs = 0) }
+        coalescer.onReject("10.0.0.1", nowMs = 1)
+
+        coalescer.onReject("10.0.0.99", nowMs = 2_000)
+
+        assertEquals(2, coalescer.openWindows)
+        assertEquals(1, coalescer.takeSuppressed("10.0.0.1"))
+    }
 }

@@ -53,6 +53,8 @@ class RejectionCoalescer(private val windowMs: Long = WINDOW_MS) {
     fun onReject(key: String, nowMs: Long): Decision {
         val window = windows[key]
         if (window == null || nowMs - window.openedAtMs >= windowMs) {
+            // One with refusals still to report is kept until its summary is taken.
+            windows.values.removeIf { it.suppressed == 0 && nowMs - it.openedAtMs >= windowMs }
             windows[key] = Window(nowMs, 0)
             return Decision.Record
         }
@@ -68,6 +70,9 @@ class RejectionCoalescer(private val windowMs: Long = WINDOW_MS) {
         windows.remove(key)
         return count
     }
+
+    @get:Synchronized
+    internal val openWindows: Int get() = windows.size
 
     val windowDurationMs: Long get() = windowMs
 
