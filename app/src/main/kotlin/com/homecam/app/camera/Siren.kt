@@ -79,7 +79,8 @@ class Siren(private val context: Context, private val raiseVolume: Boolean = tru
             try {
                 Thread.sleep(durationMs)
             } catch (e: InterruptedException) {
-                // stopped early
+                // Whoever interrupted it has already stopped this siren; another may be sounding.
+                return@Thread
             }
             stop()
         }.apply { isDaemon = true; start() }
@@ -87,7 +88,8 @@ class Siren(private val context: Context, private val raiseVolume: Boolean = tru
 
     @Synchronized
     fun stop() {
-        thread?.interrupt()
+        // Interrupting itself would fail the write that clears the volume marker.
+        thread?.takeIf { it !== Thread.currentThread() }?.interrupt()
         thread = null
         val playing = track
         try {
