@@ -27,7 +27,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.activity.compose.BackHandler
 import com.homecam.app.AppGraph
-import com.homecam.app.alerts.AlertKeys
 import com.homecam.app.camera.CameraService
 import com.homecam.app.alerts.AlertPreferences
 import com.homecam.app.alerts.AlertSubscriber
@@ -60,6 +59,7 @@ import com.homecam.core.sound.SoundClasses
 import com.homecam.app.net.CameraLink
 import com.homecam.app.net.ClipHistoryPage
 import com.homecam.app.net.Tailnet
+import com.homecam.core.signaling.HostPort
 import com.homecam.proto.Capabilities
 import com.homecam.proto.Clip
 import com.homecam.proto.SettingsSnapshot
@@ -129,28 +129,22 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
     var mediaStarted by remember(camera.fingerprint, attempt, foreground) { mutableStateOf(false) }
     // Survives a reconnect: Turn off asks the next connection to clear privacy before watching.
     var disarmPrivacy by remember(camera.fingerprint) { mutableStateOf(false) }
-    val alertKeys = remember { AlertKeys(context) }
     var alertsOn by remember { mutableStateOf(AlertPreferences.enabled(context)) }
     var healthAlertsOn by remember { mutableStateOf(AlertPreferences.health(context)) }
     // Without it Android 13+ drops every alert notification without telling anyone.
     val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var remoteAddress by remember(camera.fingerprint) {
-        mutableStateOf(
-            if (camera.remoteHost.isBlank()) ""
-            else if (camera.remotePort > 0) "${camera.remoteHost}:${camera.remotePort}"
-            else camera.remoteHost
-        )
+        mutableStateOf(HostPort(camera.remoteHost, camera.remotePort).toString())
     }
 
     var editingRemote by remember { mutableStateOf(false) }
-    val saveRemoteAddress: (String) -> Unit = { entered ->
-        val host = entered.substringBefore(':').trim()
-        val port = entered.substringAfter(':', "").toIntOrNull() ?: 0
-        remoteAddress = entered
-        scope.launch { node.setRemoteAddress(camera.fingerprint, host, port) }
+    suspend fun saveRemoteAddress(entered: String) {
+        val address = HostPort.parse(entered)
+        remoteAddress = address.toString()
+        node.setRemoteAddress(camera.fingerprint, address)
     }
     if (editingRemote) {
-        RemoteAddressSheet(remoteAddress, { saveRemoteAddress(it); attempt++ }) { editingRemote = false }
+        RemoteAddressSheet(remoteAddress, { scope.launch { saveRemoteAddress(it); attempt++ } }) { editingRemote = false }
     }
 
     // Captured, not read from state inside onDispose: when session changes from null to the
@@ -177,13 +171,15 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
     LaunchedEffect(camera.fingerprint, attempt, foreground) {
         if (!foreground) return@LaunchedEffect
         runCatching {
-            val address = node.locate(camera)
+            // Read here: a new remote address restarts this before the screen has been handed the new row.
+            val stored = node.byFingerprint(camera.fingerprint) ?: return@runCatching
+            val address = node.locate(stored)
             if (address == null) {
-                state = unreachable(context, camera)
+                state = unreachable(context, stored)
                 return@runCatching
             }
             state = LiveState.Connecting(address.host, address.port)
-            val client = node.connect(camera)
+            val client = node.connect(stored, address)
             val opened = ViewerSession(context, client)
             session = opened
             val status = runCatching { client.link.runtimeStatus() }.getOrNull()
@@ -195,7 +191,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
             }
             capabilities = client.link.capabilities()
             phrase = client.verificationPhrase.orEmpty()
-            via = if (address.host == camera.remoteHost) "Remote" else "Home network"
+            via = if (address.host == stored.remoteHost) "Remote" else "Home network"
             val turningOff = disarmPrivacy
             if (turningOff) {
                 settings = client.link.setPrivacyMode(false)
@@ -784,13 +780,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                         askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                     edit(scope, open, say) {
-                        it.link.registerAlerts(
-                            alertPublicKey = alertKeys.publicKeySpki,
-                            topic = alertKeys.topic(context),
-                            endpoint = AlertSubscriber.endpointOf(context),
-                            enabled = on,
-                            healthAlerts = healthAlertsOn,
-                        )
+                        node.registerForAlerts(it.link, enabled = on, health = healthAlertsOn)
                         AlertPreferences.setEnabled(context, on)
                         alertsOn = on
                         if (on) AlertSubscriber.start(context) else AlertSubscriber.stop(context)
@@ -799,19 +789,13 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                 healthAlertsEnabled = healthAlertsOn,
                 onHealthAlerts = { on ->
                     edit(scope, open, say) {
-                        it.link.registerAlerts(
-                            alertPublicKey = alertKeys.publicKeySpki,
-                            topic = alertKeys.topic(context),
-                            endpoint = AlertSubscriber.endpointOf(context),
-                            enabled = alertsOn,
-                            healthAlerts = on,
-                        )
+                        node.registerForAlerts(it.link, enabled = alertsOn, health = on)
                         AlertPreferences.setHealth(context, on)
                         healthAlertsOn = on
                     }
                 },
                 remoteAddress = remoteAddress,
-                onRemoteAddress = saveRemoteAddress,
+                onRemoteAddress = { scope.launch { saveRemoteAddress(it) } },
                 onDevices = { showingDevices = true },
                 onLog = { showingLog = true },
                 onForget = { scope.launch { node.forget(camera.fingerprint); onExit() } },

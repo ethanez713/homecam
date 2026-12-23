@@ -13,7 +13,6 @@ import androidx.compose.ui.platform.LocalContext
 import com.homecam.app.AppGraph
 import com.homecam.app.camera.ui.AuditScreen
 import androidx.compose.runtime.LaunchedEffect
-import com.homecam.app.data.CameraEntity
 import com.homecam.app.net.SignalingRefused
 import com.homecam.app.viewer.ui.PairConfirmScreen
 import com.homecam.app.viewer.ui.PairState
@@ -29,7 +28,7 @@ private sealed interface ViewerScreen {
     data object Home : ViewerScreen
     data object Scan : ViewerScreen
     data class Pairing(val invite: PairingInvite) : ViewerScreen
-    data class Live(val camera: CameraEntity, val atMs: Long? = null) : ViewerScreen
+    data class Live(val fingerprint: String, val atMs: Long? = null) : ViewerScreen
     data object Log : ViewerScreen
     data object Network : ViewerScreen
 }
@@ -52,7 +51,7 @@ fun ViewerRoot(onSwitchRole: () -> Unit = {}, openRequest: OpenRequest? = null, 
         if (openedOnLaunch || cameras.isEmpty()) return@LaunchedEffect
         openedOnLaunch = true
         val first = cameras.firstOrNull { it.fingerprint == starred } ?: cameras.singleOrNull()
-        if (first != null && screen == ViewerScreen.Home) screen = ViewerScreen.Live(first)
+        if (first != null && screen == ViewerScreen.Home) screen = ViewerScreen.Live(first.fingerprint)
     }
 
     BackHandler(enabled = screen != ViewerScreen.Home && screen !is ViewerScreen.Live) { screen = ViewerScreen.Home }
@@ -62,7 +61,7 @@ fun ViewerRoot(onSwitchRole: () -> Unit = {}, openRequest: OpenRequest? = null, 
         val request = openRequest ?: return@LaunchedEffect
         val camera = cameras.firstOrNull { it.fingerprint == request.cameraFingerprint } ?: return@LaunchedEffect
         openedOnLaunch = true
-        screen = ViewerScreen.Live(camera, request.atMs)
+        screen = ViewerScreen.Live(camera.fingerprint, request.atMs)
         onOpened()
     }
 
@@ -70,7 +69,7 @@ fun ViewerRoot(onSwitchRole: () -> Unit = {}, openRequest: OpenRequest? = null, 
         ViewerScreen.Home -> ViewerHomeScreen(
             cameras = cameras,
             onAdd = { screen = ViewerScreen.Scan },
-            onOpen = { screen = ViewerScreen.Live(it) },
+            onOpen = { screen = ViewerScreen.Live(it.fingerprint) },
             onForget = { scope.launch { node.forget(it) } },
             onLog = { screen = ViewerScreen.Log },
             onNetwork = { screen = ViewerScreen.Network },
@@ -111,12 +110,14 @@ fun ViewerRoot(onSwitchRole: () -> Unit = {}, openRequest: OpenRequest? = null, 
             )
         }
 
-        is ViewerScreen.Live -> CameraScreen(
-            node = node,
-            camera = current.camera,
-            onExit = { screen = ViewerScreen.Home },
-            openAtMs = current.atMs,
-        )
+        is ViewerScreen.Live -> cameras.firstOrNull { it.fingerprint == current.fingerprint }?.let { camera ->
+            CameraScreen(
+                node = node,
+                camera = camera,
+                onExit = { screen = ViewerScreen.Home },
+                openAtMs = current.atMs,
+            )
+        }
 
         ViewerScreen.Network -> NetworkActivityScreen(
             entries = viewerEgress(

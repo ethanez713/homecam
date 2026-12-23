@@ -22,8 +22,14 @@ data class ViewerEntity(
     val detectionAlerts: Boolean = true,
     val healthAlerts: Boolean = true,
 ) {
-    override fun equals(other: Any?) = other is ViewerEntity && other.fingerprint == fingerprint
+    // Written out because a ByteArray equals only itself. The public key is what the fingerprint is of.
+    override fun equals(other: Any?) = other is ViewerEntity && other.contents() == contents()
     override fun hashCode() = fingerprint.hashCode()
+
+    private fun contents() = listOf(
+        fingerprint, label, pairedAtMs, lastSeenMs, alertPublicKey?.asList(), alertTopic, alertEndpoint,
+        alertsEnabled, sessionAlerts, detectionAlerts, healthAlerts,
+    )
 }
 
 /**
@@ -50,8 +56,12 @@ data class CameraEntity(
     val lastArmed: Int = -1,
     val lastRecordingMode: String = "",
 ) {
-    override fun equals(other: Any?) = other is CameraEntity && other.fingerprint == fingerprint
+    override fun equals(other: Any?) = other is CameraEntity && other.contents() == contents()
     override fun hashCode() = fingerprint.hashCode()
+
+    private fun contents() = listOf(
+        fingerprint, alias, lastHost, lastPort, remoteHost, remotePort, pairedAtMs, lastSeenMs, lastArmed, lastRecordingMode,
+    )
 }
 
 /**
