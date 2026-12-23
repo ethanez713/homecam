@@ -9,7 +9,7 @@ import kotlin.math.log10
 import kotlin.math.sqrt
 
 /**
- * A microphone stream independent of the WebRTC audio track (Phase 6.1), so sound
+ * A microphone stream independent of the WebRTC audio track, so sound
  * detection works with nobody watching. It never starts unless the caller has decided the
  * microphone setting allows it — a camera that listens after being told not to is a bug of
  * a different kind from a missed detection.
@@ -50,11 +50,12 @@ class AudioTap(
     private fun loop(recorder: AudioRecord) {
         val pcm = ShortArray(windowSamples)
         val wave = FloatArray(windowSamples)
-        while (record != null) {
+        while (record === recorder) {
             var read = 0
-            while (read < windowSamples && record != null) {
+            while (read < windowSamples && record === recorder) {
                 val n = recorder.read(pcm, read, windowSamples - read)
-                if (n <= 0) break
+                if (n < 0) return reopen(recorder, n)
+                if (n == 0) break
                 read += n
             }
             if (read < windowSamples) continue
@@ -67,6 +68,22 @@ class AudioTap(
             val rms = sqrt(sumSquares / windowSamples)
             val db = if (rms > 0) (20 * log10(rms)).toFloat() else SILENCE_DB
             onWindow(wave.copyOf(), db, System.currentTimeMillis())
+        }
+    }
+
+    /** The recorder is dead for good once a read fails: the audio server restarted, or took the microphone back. */
+    private fun reopen(failed: AudioRecord, error: Int) {
+        if (record !== failed) return
+        Log.w(TAG, "microphone read failed: $error")
+        try {
+            Thread.sleep(REOPEN_DELAY_MS)
+        } catch (e: InterruptedException) {
+            return
+        }
+        synchronized(this) {
+            if (record !== failed) return
+            stop()
+            start()
         }
     }
 
@@ -87,5 +104,6 @@ class AudioTap(
         const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
         const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
         const val SILENCE_DB = -160f
+        const val REOPEN_DELAY_MS = 1_000L
     }
 }
