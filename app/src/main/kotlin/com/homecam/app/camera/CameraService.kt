@@ -23,6 +23,7 @@ import com.homecam.app.net.MdnsAdvertiser
 import com.homecam.app.net.Signaling
 import com.homecam.app.net.SignalingServer
 import com.homecam.app.alerts.Alerts
+import com.homecam.app.data.AuditLog
 import com.homecam.app.data.ClipStore
 import com.homecam.app.detect.AudioDetectionPipeline
 import com.homecam.app.detect.DetectionPipeline
@@ -1030,7 +1031,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 viewerFingerprint = viewerFingerprint,
                 viewerLabel = peer.label,
                 sourceIp = peer.sourceIp,
-                detail = "live video",
+                detail = AuditLog.LIVE_VIDEO,
             )
             true
         }

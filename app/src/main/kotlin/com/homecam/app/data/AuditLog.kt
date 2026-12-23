@@ -76,11 +76,21 @@ class AuditLog(
     fun observeRecent(limit: Int = 200): Flow<List<AuditEvent>> =
         dao.observeRecent(limit).map { rows -> rows.map { it.toProto() } }
 
-    suspend fun between(sinceMs: Long, untilMs: Long, limit: Int): List<AuditEvent> =
-        dao.between(sinceMs, untilMs, limit).map { it.toProto() }
+    /** The newest [limit] entries of the given [kinds], or of any kind when none is named. */
+    suspend fun between(
+        sinceMs: Long,
+        untilMs: Long,
+        limit: Int,
+        kinds: Set<Int> = emptySet(),
+    ): List<AuditEvent> {
+        val rows = if (kinds.isEmpty()) dao.between(sinceMs, untilMs, limit)
+        else dao.between(sinceMs, untilMs, kinds.toList(), limit)
+        return rows.map { it.toProto() }
+    }
 
+    /** Connections, not counting the live views opened within them. */
     suspend fun sessionsIn(fingerprint: String, sinceMs: Long): Int =
-        dao.countOf(fingerprint, AuditEvent.Kind.SESSION_OPENED.number, sinceMs)
+        dao.countOf(fingerprint, AuditEvent.Kind.SESSION_OPENED.number, LIVE_VIDEO, sinceMs)
 
     /** Reads the whole log and re-derives every hash. Surfaced in the log UI (§2.7). */
     suspend fun verify(): AuditChain.Verification {
@@ -109,8 +119,11 @@ class AuditLog(
 
     private class Head(val seq: Long, val chainHash: ByteArray)
 
-    private companion object {
-        const val TAG = "AuditLog"
+    companion object {
+        /** The detail that tells a live view being opened from the connection it was opened on. */
+        const val LIVE_VIDEO = "live video"
+
+        private const val TAG = "AuditLog"
         const val HASH_BYTES = 32
     }
 }

@@ -473,7 +473,6 @@ class CameraServices(
         peer.register(RpcMessage.Service.ACCESS, Controls.Access.VIEWER_LIST) {
             // §2.6: the roster is readable from the viewer app, so the camera can be
             // audited from the phone in your pocket rather than only from the hallway.
-            val now = System.currentTimeMillis()
             ViewerList.newBuilder()
                 .addAllViewers(
                     graph.database.viewers().all().map { row ->
@@ -542,9 +541,7 @@ class CameraServices(
             val query = AuditQuery.parseFrom(request.payload)
             val until = query.untilMs.takeIf { it > 0 } ?: System.currentTimeMillis()
             val limit = query.limit.takeIf { it in 1..MAX_AUDIT_ROWS } ?: DEFAULT_AUDIT_ROWS
-            val kinds = query.kindsList.map { it.number }.toSet()
-            val events = graph.audit.between(query.sinceMs, until, limit)
-                .filter { kinds.isEmpty() || it.kindValue in kinds }
+            val events = graph.audit.between(query.sinceMs, until, limit, query.kindsList.map { it.number }.toSet())
             val verification = graph.audit.verify()
 
             AuditQuery.newBuilder()

@@ -59,8 +59,16 @@ interface AuditDao {
     @Query("SELECT * FROM audit ORDER BY seq DESC LIMIT :limit") fun observeRecent(limit: Int): Flow<List<AuditEntity>>
     @Query("SELECT * FROM audit WHERE atMs >= :sinceMs AND atMs <= :untilMs ORDER BY seq DESC LIMIT :limit")
     suspend fun between(sinceMs: Long, untilMs: Long, limit: Int): List<AuditEntity>
-    @Query("SELECT COUNT(*) FROM audit WHERE viewerFingerprint = :fingerprint AND kind = :kind AND atMs >= :sinceMs")
-    suspend fun countOf(fingerprint: String, kind: Int, sinceMs: Long): Int
+    @Query(
+        "SELECT * FROM audit WHERE atMs >= :sinceMs AND atMs <= :untilMs AND kind IN (:kinds) " +
+            "ORDER BY seq DESC LIMIT :limit"
+    )
+    suspend fun between(sinceMs: Long, untilMs: Long, kinds: List<Int>, limit: Int): List<AuditEntity>
+    @Query(
+        "SELECT COUNT(*) FROM audit WHERE viewerFingerprint = :fingerprint AND kind = :kind " +
+            "AND detail != :exceptDetail AND atMs >= :sinceMs"
+    )
+    suspend fun countOf(fingerprint: String, kind: Int, exceptDetail: String, sinceMs: Long): Int
 }
 
 @Dao

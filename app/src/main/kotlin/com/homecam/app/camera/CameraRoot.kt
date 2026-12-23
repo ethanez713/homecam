@@ -267,7 +267,7 @@ private fun CameraContent(onSwitchRole: () -> Unit) {
 
         CameraScreen.LOG -> {
             val events by graph.audit.observeRecent().collectAsState(emptyList())
-            val verification by produceState<AuditChain.Verification?>(null, events.size) {
+            val verification by produceState<AuditChain.Verification?>(null, events.firstOrNull()?.seq) {
                 value = graph.audit.verify()
             }
             AuditScreen(events, verification, onBack = { screen = CameraScreen.HOME })

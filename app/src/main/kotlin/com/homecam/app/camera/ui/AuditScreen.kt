@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.homecam.app.R
+import com.homecam.app.data.AuditLog.Companion.LIVE_VIDEO
 import com.homecam.app.ui.kit.Badge
 import com.homecam.app.ui.kit.EmptyState
 import com.homecam.app.ui.kit.Gutter
@@ -196,8 +197,6 @@ private fun EventRow(event: AuditEvent, onOpen: () -> Unit) {
     }
 }
 
-private const val LIVE_VIDEO = "live video"
-
 /**
  * A viewer connecting and a viewer starting live video are two entries of the same kind,
  * told apart only by their detail; named separately they stop reading as a duplicate.
@@ -226,5 +225,6 @@ private fun describe(kind: AuditEvent.Kind): String = when (kind) {
     AuditEvent.Kind.CAMERA_STARTED -> "Camera started"
     AuditEvent.Kind.CAMERA_STOPPED -> "Camera stopped"
     AuditEvent.Kind.DETECTION -> "Detection"
+    AuditEvent.Kind.RESPONSE_ACTION -> "Siren or spotlight"
     else -> "Event"
 }

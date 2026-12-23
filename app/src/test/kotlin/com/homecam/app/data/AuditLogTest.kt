@@ -66,6 +66,7 @@ class AuditLogTest {
         override suspend fun all() = rows.sortedBy { it.seq }
         override fun observeRecent(limit: Int): Flow<List<AuditEntity>> = emptyFlow()
         override suspend fun between(sinceMs: Long, untilMs: Long, limit: Int) = rows.toList()
-        override suspend fun countOf(fingerprint: String, kind: Int, sinceMs: Long) = 0
+        override suspend fun between(sinceMs: Long, untilMs: Long, kinds: List<Int>, limit: Int) = rows.toList()
+        override suspend fun countOf(fingerprint: String, kind: Int, exceptDetail: String, sinceMs: Long) = 0
     }
 }

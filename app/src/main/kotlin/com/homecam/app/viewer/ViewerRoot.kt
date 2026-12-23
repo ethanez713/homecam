@@ -128,7 +128,7 @@ fun ViewerRoot(onSwitchRole: () -> Unit = {}, openRequest: OpenRequest? = null, 
 
         ViewerScreen.Log -> {
             val events by graph.audit.observeRecent().collectAsState(emptyList())
-            val verification by produceState<AuditChain.Verification?>(null, events.size) {
+            val verification by produceState<AuditChain.Verification?>(null, events.firstOrNull()?.seq) {
                 value = graph.audit.verify()
             }
             AuditScreen(events, verification, onBack = { screen = ViewerScreen.Home })
