@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -36,6 +37,7 @@ import com.homecam.app.camera.ui.AuditScreen
 import com.homecam.app.data.CameraEntity
 import com.homecam.app.viewer.ui.CameraSettingsScreen
 import com.homecam.app.viewer.ui.CameraShell
+import com.homecam.app.ui.kit.Toast
 import com.homecam.app.ui.kit.isLandscape
 import com.homecam.app.viewer.ui.CameraTab
 import com.homecam.app.viewer.ui.ClipsScreen
@@ -313,6 +315,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
     var clipHistory by remember(open) { mutableStateOf<List<Clip>?>(null) }
     var eventSpans by remember(open) { mutableStateOf<List<EventSpan>>(emptyList()) }
     var projectedDays by remember(open) { mutableStateOf<Double?>(null) }
+    var historyFailed by remember(open) { mutableStateOf(false) }
     val historyGate = remember(open) { Mutex() }
     fun projectRetention(history: List<Clip>?) {
         val current = settings
@@ -353,6 +356,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
             } catch (error: Exception) {
                 // Leave the pages already shown. Clearing the list would also drop the
                 // playhead, which lives as long as that list stays on screen.
+                historyFailed = clipHistory == null
                 Log.w(TAG, "clip history", error)
             }
         }
@@ -370,17 +374,20 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
         LaunchedEffect(open) {
             viewers = open?.let { runCatching { it.link.viewers().viewersList }.getOrNull() }
         }
-        RemoteRosterScreen(
-            viewers = viewers,
-            selfFingerprint = graph.identity.identity.shortFingerprint,
-            onRevoke = { fingerprint ->
-                edit(scope, open, say) {
-                    it.link.revoke(fingerprint)
-                    viewers = runCatching { it.link.viewers().viewersList }.getOrNull()
-                }
-            },
-            onBack = { showingDevices = false },
-        )
+        Box(Modifier.fillMaxSize()) {
+            RemoteRosterScreen(
+                viewers = viewers,
+                selfFingerprint = graph.identity.identity.shortFingerprint,
+                onRevoke = { fingerprint ->
+                    edit(scope, open, say) {
+                        it.link.revoke(fingerprint)
+                        viewers = runCatching { it.link.viewers().viewersList }.getOrNull()
+                    }
+                },
+                onBack = { showingDevices = false },
+            )
+            toast?.let { Toast(it, Modifier.align(Alignment.BottomStart)) }
+        }
         return
     }
 
@@ -517,7 +524,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                         onSnapshot = {
                             edit(scope, it, say) { session ->
                                 val still = session.link.snapshot()
-                                val saved = com.homecam.app.viewer.ClipExport.imageToGallery(
+                                val saved = ClipExport.imageToGallery(
                                     context, still.jpeg.toByteArray(), "homecam-${System.currentTimeMillis()}.jpg",
                                 )
                                 say(if (saved != null) "Snapshot saved to the gallery." else "The snapshot could not be saved.")
@@ -659,7 +666,9 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                                 }
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
+                                Log.w(TAG, "clip ${clip.id}", e)
+                                if (serial == playSerial) say("The camera did not send that clip.")
                             } finally {
                                 if (serial == playSerial && waiting.id == clip.id) {
                                     waiting.id = null

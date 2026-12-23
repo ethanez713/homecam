@@ -53,6 +53,7 @@ import com.homecam.app.ui.kit.Badge
 import com.homecam.app.ui.kit.ConfirmSheet
 import com.homecam.app.ui.kit.DangerButton
 import com.homecam.app.ui.kit.EmptyState
+import com.homecam.app.ui.kit.PrimaryButton
 import com.homecam.app.ui.kit.FullScreen
 import com.homecam.app.ui.kit.Gutter
 import com.homecam.app.ui.kit.IconAction
@@ -121,7 +122,16 @@ fun ClipsScreen(
     onSpeed: (Float) -> Unit = {},
     /** Where the picture starts. A change of lens returns to one times; leaving the tab does too. */
     initialViewport: Viewport = Viewport.IDENTITY,
+    /** Why there is no list to show, when it is not simply still on its way. */
+    unavailable: String? = null,
+    onRetry: () -> Unit = {},
 ) {
+    if (clips == null && unavailable != null) {
+        EmptyState("No clips to show", detail = unavailable, icon = R.drawable.lucide_circle_alert) {
+            PrimaryButton("Try again", onRetry, icon = R.drawable.lucide_refresh_cw)
+        }
+        return
+    }
     if (clips == null) {
         EmptyState("Loading clips", busy = true)
         return
