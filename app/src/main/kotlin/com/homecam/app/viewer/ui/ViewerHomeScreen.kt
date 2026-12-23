@@ -43,7 +43,6 @@ fun ViewerHomeScreen(
     cameras: List<CameraEntity>,
     onAdd: () -> Unit,
     onOpen: (CameraEntity) -> Unit,
-    onForget: (String) -> Unit,
     onLog: () -> Unit,
     onNetwork: () -> Unit,
     onSwitchRole: () -> Unit = {},

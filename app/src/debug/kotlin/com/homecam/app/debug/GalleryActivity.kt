@@ -212,8 +212,8 @@ private fun Shell(tab: CameraTab, armed: Boolean = true, content: @Composable ()
 private fun Screen(name: String) {
     when (name) {
         "role" -> RolePickerScreen {}
-        "viewer_home" -> ViewerHomeScreen(cameras, {}, {}, {}, {}, {}, starred = "AB3D-5FGH-7JKM")
-        "viewer_home_empty" -> ViewerHomeScreen(emptyList(), {}, {}, {}, {}, {})
+        "viewer_home" -> ViewerHomeScreen(cameras, {}, {}, {}, {}, starred = "AB3D-5FGH-7JKM")
+        "viewer_home_empty" -> ViewerHomeScreen(emptyList(), {}, {}, {}, {})
         "live" -> Shell(CameraTab.LIVE) {
             LiveScreen(LiveState.Connected("7K3M-9QXT", null, status, null, "Home network"), controls(), {}) { Scene() }
         }
