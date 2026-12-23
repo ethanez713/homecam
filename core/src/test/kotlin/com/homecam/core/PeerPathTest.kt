@@ -42,13 +42,15 @@ class PeerPathTest {
         assertEquals(PeerPath.TAILNET, PeerPath.classify("0:0:0:0:0:ffff:6440:1"))
         assertEquals(PeerPath.LAN, PeerPath.classify("0:0:0:0:0:ffff:c0a8:114"))
         assertEquals(PeerPath.OTHER, PeerPath.classify("::1"))
-        assertEquals(PeerPath.OTHER, PeerPath.classify("fd7a:115c:a1e0::1"))
+        assertEquals(PeerPath.TAILNET, PeerPath.classify("fd7a:115c:a1e0::1"))
+        assertEquals(PeerPath.OTHER, PeerPath.classify("fd7a:115c:a1e1::1"))
     }
 
     @Test
     fun `brackets a zone and blank text do not change the class or invent one`() {
         assertEquals(PeerPath.LAN, PeerPath.classify("[192.168.0.5]"))
         assertEquals(PeerPath.LAN, PeerPath.classify("10.1.2.3%eth0"))
+        assertEquals(PeerPath.TAILNET, PeerPath.classify("[fd7a:115c:a1e0::1%tun0]"))
         assertEquals(PeerPath.TAILNET, PeerPath.classify("  100.64.8.8  "))
         assertEquals(PeerPath.OTHER, PeerPath.classify(null))
         assertEquals(PeerPath.OTHER, PeerPath.classify(""))

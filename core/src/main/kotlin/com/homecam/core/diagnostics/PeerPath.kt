@@ -1,12 +1,15 @@
 package com.homecam.core.diagnostics
 
+import com.homecam.core.health.TailnetAddress
+
 /**
- * Where a peer address sits, for a diagnostics line. Tailnet is 100.64.0.0/10, the range
- * Tailscale uses; lan is RFC 1918. Anything else, including an address that does not parse,
- * is other. The address itself is never written to the log.
+ * Where a peer address sits, for a diagnostics line: on the tailnet, on an RFC 1918 network,
+ * or other, which includes an address that does not parse. The address itself is never
+ * written to the log.
  *
  * An IPv4 peer accepted on a dual-stack socket is reported as an IPv4-mapped IPv6 address.
- * That form is unwrapped, or a tailnet viewer would be logged as other.
+ * That form is unwrapped, or a tailnet viewer would be logged as other. It is parsed here
+ * because `InetAddress.getByName` looks up whatever is not a literal.
  */
 enum class PeerPath(val wire: String) {
     LAN("lan"),
@@ -14,63 +17,43 @@ enum class PeerPath(val wire: String) {
     OTHER("other");
 
     companion object {
+        private const val MAPPED = "::ffff:"
+
         fun classify(address: String?): PeerPath {
-            val octets = ipv4Octets(address) ?: return OTHER
+            val bytes = parse(address) ?: return OTHER
             return when {
-                octets[0] == 100 && octets[1] in 64..127 -> TAILNET
-                octets[0] == 10 -> LAN
-                octets[0] == 172 && octets[1] in 16..31 -> LAN
-                octets[0] == 192 && octets[1] == 168 -> LAN
+                TailnetAddress.isTailnet(bytes) -> TAILNET
+                bytes.size == 4 && isPrivate(bytes[0].toInt() and 0xff, bytes[1].toInt() and 0xff) -> LAN
                 else -> OTHER
             }
         }
 
-        private fun ipv4Octets(raw: String?): IntArray? {
-            if (raw.isNullOrBlank()) return null
-            var host = raw.trim().lowercase()
-            if (host.startsWith("[")) {
-                val end = host.indexOf(']')
-                if (end <= 1) return null
-                host = host.substring(1, end)
-            }
-            val zone = host.indexOf('%')
-            if (zone >= 0) host = host.substring(0, zone)
-            mappedDottedV4(host)?.let { return it }
+        private fun isPrivate(first: Int, second: Int): Boolean =
+            first == 10 || (first == 172 && second in 16..31) || (first == 192 && second == 168)
+
+        /** Four bytes for IPv4, mapped or plain, and sixteen for any other IPv6 address. */
+        private fun parse(raw: String?): ByteArray? {
+            val host = raw.orEmpty().trim().lowercase().removePrefix("[").substringBefore(']').substringBefore('%')
             if (!host.contains(':')) return dottedV4(host)
-            return mappedHexV4(host)
+            if (host.contains('.')) return host.takeIf { it.startsWith(MAPPED) }?.let { dottedV4(it.removePrefix(MAPPED)) }
+            val groups = expandV6(host) ?: return null
+            val bytes = ByteArray(16) { i -> (groups[i / 2] shr (if (i % 2 == 0) 8 else 0)).toByte() }
+            val mapped = groups.take(5).all { it == 0 } && groups[5] == 0xffff
+            return if (mapped) bytes.copyOfRange(12, 16) else bytes
         }
 
-        private fun mappedDottedV4(host: String): IntArray? {
-            val prefix = "::ffff:"
-            if (!host.startsWith(prefix)) return null
-            val rest = host.removePrefix(prefix)
-            if (rest.contains(':')) return null
-            return dottedV4(rest)
-        }
-
-        private fun dottedV4(host: String): IntArray? {
+        private fun dottedV4(host: String): ByteArray? {
             val parts = host.split('.')
             if (parts.size != 4) return null
-            val octets = IntArray(4)
+            val octets = ByteArray(4)
             for (i in 0..3) {
                 val part = parts[i]
                 if (part.isEmpty() || part.length > 3 || part.any { it !in '0'..'9' }) return null
                 val n = part.toInt()
                 if (n !in 0..255) return null
-                octets[i] = n
+                octets[i] = n.toByte()
             }
             return octets
-        }
-
-        /** `::ffff:6440:1` and the uncompressed eight-group form of the same address. */
-        private fun mappedHexV4(host: String): IntArray? {
-            val groups = expandV6(host) ?: return null
-            val mapped = groups[0] == 0 && groups[1] == 0 && groups[2] == 0 &&
-                groups[3] == 0 && groups[4] == 0 && groups[5] == 0xffff
-            if (!mapped) return null
-            val hi = groups[6]
-            val lo = groups[7]
-            return intArrayOf(hi shr 8, hi and 0xff, lo shr 8, lo and 0xff)
         }
 
         private fun expandV6(host: String): IntArray? {
