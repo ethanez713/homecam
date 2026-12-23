@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only observation review of a pulled camera.jsonl and an optional viewer.jsonl.
 
-One JSON object per line (ts, run, event). Prints the phase-14.6 metrics per day and
+One JSON object per line (ts, run, event). Prints the observation metrics per day and
 marks, with ⚑, each number that crosses a review trigger in the roadmap's Observation
 table. Field names that are not in the log yet are reported as missing; a field missing
 on 90% or more of the events that should carry it cannot support a finding. Writes
@@ -28,7 +28,7 @@ DRAIN_DISAGREE_FRACTION = 0.30  # disagrees by more than 30%
 DRAIN_WINDOW_MIN_MS = 50 * 60 * 1000
 DRAIN_WINDOW_MAX_MS = 70 * 60 * 1000
 LATE_REVERT_MS = 2 * 60 * 1000  # later than 2 minutes
-# Phase 14.1 sheds capture to 15 fps while idle or throttled; the power-saving
+# Capture is shed to 15 fps while idle or throttled; the power-saving
 # release bound is two frames at that rate.
 IDLE_FPS = 15
 TWO_FRAMES_MS = 2 / IDLE_FPS * 1000
@@ -42,7 +42,7 @@ ALERT_DELAY_MS = 60 * 1000  # delay_ms over 60 s
 DARK_LUMA = 50
 # CameraService auto-spotlight holds the torch this long; an off after it is late.
 AUTO_SPOTLIGHT_MS = 20_000
-# Phase 14.1: a level releases 2 °C below itself, after the existing ten-minute dwell.
+# A level releases 2 °C below itself, after the existing ten-minute dwell.
 TEMP_FALL_C = 2.0
 RELEASE_DWELL_MS = 10 * 60 * 1000
 NULL_FINDING_FRACTION = 0.90

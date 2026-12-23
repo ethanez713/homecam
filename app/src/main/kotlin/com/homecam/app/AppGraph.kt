@@ -33,7 +33,7 @@ class AppGraph private constructor(context: Context) {
             CoroutineExceptionHandler { _, e -> Log.e("AppGraph", "background work failed", e) },
     )
 
-    /** Persistent camera diagnostics for the device gates; one run id per process. */
+    /** Persistent camera diagnostics; one run id per process. */
     val diagnostics: CameraDiagnostics by lazy { CameraDiagnostics(app) }
 
     /** Persistent viewer alert-delivery log; one run id per process. */
