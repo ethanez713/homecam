@@ -104,15 +104,16 @@ class CameraNode(private val graph: AppGraph) {
         sourceIp: String,
         verificationPhrase: String,
     ) {
-        viewers.upsert(
-            ViewerEntity(
-                fingerprint = viewer.shortFingerprint,
-                publicKey = viewer.spki,
-                label = label,
-                pairedAtMs = now(),
-                lastSeenMs = now(),
-            )
+        val fresh = ViewerEntity(
+            fingerprint = viewer.shortFingerprint,
+            publicKey = viewer.spki,
+            label = label,
+            pairedAtMs = now(),
+            lastSeenMs = now(),
         )
+        // The same phone pairing again keeps the alerts it had asked for.
+        val known = viewers.byFingerprint(viewer.shortFingerprint)
+        viewers.upsert(known?.copy(label = label, pairedAtMs = fresh.pairedAtMs, lastSeenMs = fresh.lastSeenMs) ?: fresh)
         allowed.added(viewer)
         HarnessIdentities.onPaired(graph.app, viewer.shortFingerprint)
         _pairing.value = null
