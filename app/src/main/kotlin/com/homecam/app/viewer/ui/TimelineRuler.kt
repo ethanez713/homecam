@@ -52,6 +52,9 @@ fun TimelineRuler(
     val playheadStyle = Ethan.type.mono.copy(color = colors.onAccent, fontWeight = androidx.compose.ui.text.font.FontWeight.W500)
     val playhead by rememberUpdatedState(playheadMs)
     val scale by rememberUpdatedState(msPerDp)
+    val scrub by rememberUpdatedState(onScrub)
+    val rescale by rememberUpdatedState(onScale)
+    val scrubEnd by rememberUpdatedState(onScrubEnd)
     val zone = ZoneId.systemDefault()
 
     Canvas(
@@ -65,12 +68,12 @@ fun TimelineRuler(
                     do {
                         val event = awaitPointerEvent()
                         val zoom = event.calculateZoom()
-                        if (zoom != 1f) onScale((scale / zoom).coerceIn(MIN_MS_PER_DP, MAX_MS_PER_DP))
+                        if (zoom != 1f) rescale((scale / zoom).coerceIn(MIN_MS_PER_DP, MAX_MS_PER_DP))
                         val panDp = event.calculatePan().x / density
-                        if (panDp != 0f) onScrub(timeline.clamp(playhead - (panDp * scale).toLong()))
+                        if (panDp != 0f) scrub(timeline.clamp(playhead - (panDp * scale).toLong()))
                         event.changes.forEach { it.consume() }
                     } while (event.changes.any { it.pressed })
-                    onScrubEnd()
+                    scrubEnd()
                 }
             },
     ) {

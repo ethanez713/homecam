@@ -361,6 +361,7 @@ private fun Picture(state: PlaybackState, modifier: Modifier) {
                 playing = state.playing,
                 speed = state.speed,
                 seek = state.seek,
+                startAtMs = (state.playheadMs - clip.startedAtMs).coerceAtLeast(0),
                 showBoxes = state.showBoxes,
                 onPosition = state.onPosition,
                 onCompleted = state.onCompleted,

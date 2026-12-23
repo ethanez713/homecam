@@ -57,6 +57,8 @@ fun ClipVideo(
     playing: Boolean,
     speed: Float,
     seek: Seek?,
+    /** Where in the clip to open it. Later moves come through [seek]. */
+    startAtMs: Long,
     showBoxes: Boolean,
     onPosition: (Long) -> Unit,
     onCompleted: () -> Unit,
@@ -84,7 +86,10 @@ fun ClipVideo(
     LaunchedEffect(file) { holder.open(file) }
     LaunchedEffect(speed) { holder.setSpeed(speed) }
     LaunchedEffect(playing, file) { holder.setPlaying(playing) }
-    LaunchedEffect(seek) { seek?.let { holder.seekTo(it.positionMs) } }
+    // Turning the phone builds a new player, which starts where the old one had got to.
+    val seekBeforeThis = remember { seek }
+    val startMs = remember { startAtMs }
+    LaunchedEffect(seek) { seek?.let { holder.seekTo(if (it === seekBeforeThis) startMs else it.positionMs) } }
     LaunchedEffect(file) {
         while (true) {
             holder.positionMs()?.let { position = it; latestOnPosition(it) }
