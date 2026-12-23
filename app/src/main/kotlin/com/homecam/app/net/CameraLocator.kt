@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withContext
@@ -20,11 +21,11 @@ data class CameraAddress(val host: String, val port: Int)
  * pin, and the one that succeeds is the camera; the rest are strangers.
  */
 class CameraLocator(
-    private val context: Context,
-    private val discover: () -> Flow<DiscoveredCamera> = { MdnsDiscovery(context).discover() },
+    private val discover: () -> Flow<DiscoveredCamera>,
     private val probe: suspend (host: String, port: Int, pinnedIdentitySpki: ByteArray) -> Boolean =
         ::pinnedHandshake,
 ) {
+    constructor(context: Context) : this({ MdnsDiscovery(context).discover() })
 
     /**
      * Tried in order of how likely each is to be both correct and cheap: the address that
@@ -49,7 +50,7 @@ class CameraLocator(
         // whole list only ever ends in the timeout, which discards everything found.
         var candidates = 0
         withTimeoutOrNull(discoveryTimeoutMs) {
-            discover().take(MAX_CANDIDATES).firstOrNull {
+            discover().catch { Log.w(TAG, "discovery failed", it) }.take(MAX_CANDIDATES).firstOrNull {
                 candidates++
                 probe(it.host, it.port, pinnedIdentitySpki)
             }
