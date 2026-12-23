@@ -662,17 +662,19 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                     onExport = { chosen ->
                         edit(scope, open, say) { session ->
                             try {
-                                chosen.forEach { clip ->
+                                val saved = chosen.countDone("export") { clip ->
                                     showProgress(clip)
-                                    try {
-                                        val file = transfers.forExport(clip.id) { fetch(session, clip, prefetch = false) }
-                                        com.homecam.app.viewer.ClipExport.toGallery(context, file, "homecam-${clip.id}.mp4")
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Exception) {
-                                    }
+                                    val file = transfers.forExport(clip.id) { fetch(session, clip, prefetch = false) }
+                                    ClipExport.toGallery(context, file, "homecam-${clip.id}.mp4") != null
                                 }
-                                say(if (chosen.size == 1) "Saved to the gallery." else "Saved ${chosen.size} clips to the gallery.")
+                                say(
+                                    when {
+                                        saved < chosen.size && chosen.size == 1 -> "The clip could not be saved."
+                                        saved < chosen.size -> "Saved $saved of ${chosen.size} clips to the gallery."
+                                        saved == 1 -> "Saved to the gallery."
+                                        else -> "Saved $saved clips to the gallery."
+                                    },
+                                )
                             } finally {
                                 if (chosen.any { it.id == waiting.id }) {
                                     waiting.id = null
@@ -687,14 +689,24 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                     },
                     onDelete = { doomed ->
                         edit(scope, open, say) {
-                            doomed.forEach { clip -> it.link.deleteClip(clip.id) }
+                            val deleted = doomed.countDone("delete") { clip -> it.link.deleteClip(clip.id) }
                             if (doomed.any { clip -> clip.id == playingId }) { playing = null; playingId = null }
                             reloadClipHistory()
-                            say(if (doomed.size == 1) "Clip deleted." else "${doomed.size} clips deleted.")
+                            say(
+                                when {
+                                    deleted < doomed.size && doomed.size == 1 -> "The camera did not delete the clip."
+                                    deleted < doomed.size -> "$deleted of ${doomed.size} clips deleted."
+                                    deleted == 1 -> "Clip deleted."
+                                    else -> "$deleted clips deleted."
+                                },
+                            )
                         }
                     },
                     onBack = onExit,
                     openAtMs = openAtMs,
+                    unavailable = (state as? LiveState.Failed)?.message
+                        ?: "The camera did not send its list of clips.".takeIf { historyFailed },
+                    onRetry = { attempt++ },
                 )
             }
 
@@ -845,6 +857,21 @@ private fun edit(
         }
     }
 }
+
+/** How many of these [action] managed, trying the rest when one fails. */
+private suspend fun <T> List<T>.countDone(what: String, action: suspend (T) -> Boolean): Int = count { item ->
+    try {
+        action(item)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, what, e)
+        false
+    }
+}
+
+private fun mayRecord(context: Context): Boolean =
+    context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 private const val TOAST_MS = 2_800L
 private const val STATUS_REFRESH_MS = 20_000L
