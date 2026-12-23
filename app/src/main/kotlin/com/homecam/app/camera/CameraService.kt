@@ -982,10 +982,10 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     // ------------------------------------------------------- MediaController
 
-    override suspend fun startSession(viewerFingerprint: String, config: SessionConfig): SessionStatus {
+    override suspend fun startSession(connectionId: String, config: SessionConfig): SessionStatus {
         refusePrivate()
-        val peer = server?.sessionOf(viewerFingerprint)
-            ?: throw IllegalStateException("no authenticated connection for $viewerFingerprint")
+        val peer = server?.connection(connectionId) ?: throw IllegalStateException("the connection is gone")
+        val viewerFingerprint = peer.viewer?.shortFingerprint.orEmpty()
 
         // Re-checked and audited in one step with revoke: setup below takes long enough for a
         // revoke to land in the middle, and a row written after it would claim a revoked viewer
@@ -1064,12 +1064,6 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 if (live !== session) break
                 session.media.stats { graph.diagnostics.liveStats(session.media.id, it) }
             }
-        }
-    }
-
-    override suspend fun stopSession(viewerFingerprint: String) {
-        if (live?.peer?.viewer?.shortFingerprint == viewerFingerprint) {
-            endLive(Bye.Reason.HANGUP, "viewer ended the session")
         }
     }
 

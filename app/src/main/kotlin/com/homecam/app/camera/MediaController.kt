@@ -7,17 +7,17 @@ import com.homecam.proto.SessionConfig
 import com.homecam.proto.SessionStatus
 import com.homecam.proto.Snapshot
 
+/** The paired viewer behind a response action, so its audit row names who did it. */
+data class Actor(val fingerprint: String, val label: String, val sourceIp: String)
+
 /**
  * What the SESSION service can ask of the media pipeline. Split out so [CameraServices]
  * does not have to know whether a camera is even attached — on a phone with no capture
  * running, these fail cleanly instead of being unimplemented.
  */
-/** The paired viewer behind a response action, so its audit row names who did it. */
-data class Actor(val fingerprint: String, val label: String, val sourceIp: String)
-
 interface MediaController {
-    suspend fun startSession(viewerFingerprint: String, config: SessionConfig): SessionStatus
-    suspend fun stopSession(viewerFingerprint: String)
+    /** Media goes to the connection that asked: one viewer can briefly hold two. */
+    suspend fun startSession(connectionId: String, config: SessionConfig): SessionStatus
     suspend fun sessionStatus(viewerFingerprint: String): SessionStatus
     fun setTorch(on: Boolean)
     fun setZoom(ratio: Float)

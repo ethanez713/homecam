@@ -84,7 +84,8 @@ class CameraServices(
     private val clips: ClipStore?,
     private val viewerLabel: String,
     private val viewerFingerprint: String,
-    private val viewerIp: String = "",
+    private val viewerIp: String,
+    private val connectionId: String,
 ) {
     private val actor = Actor(viewerFingerprint, viewerLabel, viewerIp)
     private val lensControl = LensControl(
@@ -255,7 +256,7 @@ class CameraServices(
     private fun registerSession(peer: RpcPeer) {
         peer.register(RpcMessage.Service.SESSION, Controls.Session.CONFIG) { request ->
             // The first RPC of every session (§4.2): it is what actually starts the media.
-            media().startSession(viewerFingerprint, SessionConfig.parseFrom(request.payload))
+            media().startSession(connectionId, SessionConfig.parseFrom(request.payload))
                 .toByteString()
         }
         peer.register(RpcMessage.Service.STATUS, Controls.Status.SESSION) {
@@ -524,8 +525,8 @@ class CameraServices(
 
         peer.register(RpcMessage.Service.ACCESS, Controls.Access.REVOKE_VIEWER) { request ->
             val ask = RevokeViewer.parseFrom(request.payload)
-            if (ask.all) node.revokeAll() else node.revoke(ask.fingerprint)
-            ask.toBuilder().setRevoked(true).build().toByteString()
+            val revoked = if (ask.all) { node.revokeAll(); true } else node.revoke(ask.fingerprint)
+            ask.toBuilder().setRevoked(revoked).build().toByteString()
         }
     }
 

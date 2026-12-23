@@ -8,6 +8,7 @@ import com.homecam.core.crypto.IdentityKey
 import com.homecam.core.pairing.AllowlistMirror
 import com.homecam.core.pairing.CameraPairingSession
 import com.homecam.proto.AuditEvent
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Everything the camera role owns that outlives a screen: the allowlist, the pairing
@@ -129,9 +131,10 @@ class CameraNode(private val graph: AppGraph) {
      */
     val admission = Mutex()
 
-    suspend fun revoke(fingerprint: String) {
+    /** False when no such viewer is paired. A revoke finishes even if the viewer that asked for it hangs up. */
+    suspend fun revoke(fingerprint: String): Boolean = withContext(NonCancellable) {
         admission.withLock {
-            val row = viewers.byFingerprint(fingerprint) ?: return
+            val row = viewers.byFingerprint(fingerprint) ?: return@withContext false
             allowed.revoked(IdentityKey(row.publicKey))
             viewers.delete(fingerprint)
             graph.audit.record(
@@ -141,9 +144,10 @@ class CameraNode(private val graph: AppGraph) {
             )
         }
         onRevoked?.invoke(fingerprint)
+        true
     }
 
-    suspend fun revokeAll() {
+    suspend fun revokeAll() = withContext(NonCancellable) {
         val rows = admission.withLock {
             val rows = viewers.all()
             allowed.revokedAll()

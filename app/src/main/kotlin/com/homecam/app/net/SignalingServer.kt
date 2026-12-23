@@ -18,15 +18,19 @@ import com.homecam.proto.Presence
 import com.homecam.proto.RpcMessage
 import com.homecam.proto.Sdp
 import com.homecam.proto.SignalMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.java_websocket.WebSocket
 import org.java_websocket.drafts.Draft_6455
 import org.java_websocket.extensions.DefaultExtension
+import org.java_websocket.framing.CloseFrame
 import org.java_websocket.protocols.Protocol
 import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.server.DefaultSSLWebSocketServerFactory
@@ -34,6 +38,7 @@ import org.java_websocket.server.WebSocketServer
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The camera's signaling plane (§4.1): a TLS WebSocket serving its own pinned
@@ -114,6 +119,7 @@ class SignalingServer(
 
         internal val inbox = Channel<SignalMessage>(INBOX_CAPACITY)
         internal var pump: Job? = null
+        internal val ended = AtomicBoolean(false)
 
         fun send(message: SignalMessage) {
             if (socket.isOpen) runCatching { socket.send(message.toByteArray()) }
@@ -126,6 +132,11 @@ class SignalingServer(
                     .build()
             )
             socket.close()
+            // A peer that stops reading never drains the queue the close frame waits in.
+            scope.launch {
+                delay(CLOSE_GRACE_MS)
+                socket.closeConnection(CloseFrame.NORMAL, "closed")
+            }
         }
 
         internal fun accept(key: IdentityKey, deviceLabel: String) {
@@ -147,13 +158,18 @@ class SignalingServer(
         node.onRevoked = { fingerprint -> disconnect(fingerprint, Bye.Reason.REVOKED) }
     }
 
-    fun sessionOf(viewerFingerprint: String): PeerSession? =
-        sessions.values.firstOrNull { it.viewer?.shortFingerprint == viewerFingerprint }
+    fun connection(id: String): PeerSession? = sessions.values.firstOrNull { it.id == id }
 
+    /** Ends what the viewer is doing first: its socket closes only as fast as it reads. */
     fun disconnect(viewerFingerprint: String, reason: Bye.Reason) {
         sessions.values
             .filter { it.viewer?.shortFingerprint == viewerFingerprint }
-            .forEach { it.sendBye(reason) }
+            .forEach { session ->
+                session.inbox.close()
+                end(session, reason)
+                session.sendBye(reason)
+                session.pump?.cancel()
+            }
     }
 
     fun broadcastPresence(state: Presence.State) {
@@ -187,7 +203,7 @@ class SignalingServer(
         val session = PeerSession(conn)
         sessions[conn] = session
         session.pump = scope.launch {
-            for (message in session.inbox) handle(session, message)
+            for (message in session.inbox) handleOrClose(session, message)
         }
         // A peer that never completes the handshake holds a socket, a coroutine and a TLS
         // session for as long as connectionLostTimeout lets it; a real viewer is done in under a second.
@@ -210,7 +226,8 @@ class SignalingServer(
             reject(session, Bye.Reason.INCOMPATIBLE, "unparseable frame")
             return
         }
-        if (session.inbox.trySend(parsed).isFailure) {
+        val queued = session.inbox.trySend(parsed)
+        if (queued.isFailure && !queued.isClosed) {
             // A peer sending faster than the handler drains is not behaving like a viewer.
             noteRefusal(session.sourceIp, "flood", "inbox full")
             logTls(session.socket, accepted = false, reason = "flood")
@@ -224,27 +241,39 @@ class SignalingServer(
         session.inbox.close()
         scope.launch { session.rpc.failAllPending("signaling channel closed") }
         session.pump?.cancel()
-        if (session.authenticated) {
-            listener?.onClosed(session, Bye.Reason.HANGUP)
-            val duration = System.currentTimeMillis() - session.openedAtMs
-            scope.launch {
-                graph.audit.record(
-                    AuditEvent.Kind.SESSION_CLOSED,
-                    viewerFingerprint = session.viewer?.shortFingerprint.orEmpty(),
-                    viewerLabel = session.label,
-                    sourceIp = session.sourceIp,
-                    detail = "${duration / 1000}s",
-                )
-            }
+        end(session, Bye.Reason.HANGUP)
+    }
+
+    /** Runs once per authenticated connection, whichever of a revoke and a closed socket comes first. */
+    private fun end(session: PeerSession, reason: Bye.Reason) {
+        if (!session.authenticated || !session.ended.compareAndSet(false, true)) return
+        listener?.onClosed(session, reason)
+        val duration = System.currentTimeMillis() - session.openedAtMs
+        scope.launch {
+            graph.audit.record(
+                AuditEvent.Kind.SESSION_CLOSED,
+                viewerFingerprint = session.viewer?.shortFingerprint.orEmpty(),
+                viewerLabel = session.label,
+                sourceIp = session.sourceIp,
+                detail = "${duration / 1000}s",
+            )
         }
     }
 
+    /** The library reports a peer's bad frame here and then closes it, so [onClose] does the cleaning up. */
     override fun onError(conn: WebSocket?, ex: Exception) {
         Log.w(TAG, "signaling error", ex)
-        if (conn == null) return
-        sessions.remove(conn)?.let {
-            limiter.release(it.sourceIp)
-            it.socket.close()
+        conn?.close()
+    }
+
+    private suspend fun handleOrClose(session: PeerSession, message: SignalMessage) {
+        try {
+            handle(session, message)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "could not handle ${message.bodyCase}", e)
+            session.sendBye(Bye.Reason.HANGUP, "internal error")
         }
     }
 
@@ -276,8 +305,9 @@ class SignalingServer(
             is CameraHandshake.Outcome.Accepted -> {
                 // The handshake checked the allowlist some steps ago. A revoke that landed since
                 // must win, and one that lands after this block finds the connection accepted
-                // and disconnects it, so the check, the audit row and the accept are one step.
-                val admitted = node.admission.withLock {
+                // and disconnects it, so the check, the audit row and the accept are one step,
+                // which a socket closing meanwhile must not cut in half.
+                val admitted = withContext(NonCancellable) { node.admission.withLock {
                     if (!outcome.pairedNow && !node.isAllowed(outcome.viewer)) return@withLock false
                     if (outcome.pairedNow) {
                         node.completePairing(
@@ -295,9 +325,13 @@ class SignalingServer(
                     }
                     session.accept(outcome.viewer, outcome.label)
                     true
-                }
+                } }
                 if (!admitted) {
                     reject(session, Bye.Reason.ACCESS_DENIED, "auth")
+                    return
+                }
+                if (sessions[session.socket] !== session) {
+                    end(session, Bye.Reason.HANGUP)
                     return
                 }
                 session.send(SignalMessage.newBuilder().setAuthResult(outcome.result).build())
@@ -319,6 +353,7 @@ class SignalingServer(
                     viewerLabel = outcome.label,
                     viewerFingerprint = outcome.viewer.shortFingerprint,
                     viewerIp = session.sourceIp,
+                    connectionId = session.id,
                 ).registerOn(session.rpc)
                 listener?.onAuthenticated(session)
             }
@@ -393,5 +428,6 @@ class SignalingServer(
         const val MAX_FRAME_BYTES = 256 * 1024
         const val INBOX_CAPACITY = 256
         const val PRE_AUTH_TIMEOUT_MS = 10_000L
+        const val CLOSE_GRACE_MS = 2_000L
     }
 }
