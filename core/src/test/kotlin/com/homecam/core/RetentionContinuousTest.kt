@@ -49,8 +49,8 @@ class RetentionContinuousTest {
         val detection = (0 until 20).map { ClipRef("d$it", it * (sevenDays / 20), fifty, false) }
         val continuous = (0 until 2_000).map { ClipRef("c$it", it * (sevenDays / 2_000), fifty, false) }
 
-        val projectedDetection = RetentionPlanner.projectedRetentionDays(detection, limits, sevenDays)!!
-        val projectedContinuous = RetentionPlanner.projectedRetentionDays(continuous, limits, sevenDays)!!
+        val projectedDetection = RetentionPlanner.projectedRetentionDays(detection, limits, sevenDays, null)!!
+        val projectedContinuous = RetentionPlanner.projectedRetentionDays(continuous, limits, sevenDays, null)!!
 
         assertTrue(
             "continuous $projectedContinuous should be far below detection $projectedDetection",

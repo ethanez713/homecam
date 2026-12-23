@@ -97,18 +97,28 @@ class RetentionPlannerTest {
         // 10 clips of 1 GB over 10 days = 1 GB/day, against a 6 GB ceiling.
         val clips = (1..10).map { clip("c$it", ageDays = (11 - it).toLong(), gb = 1) }
         val bySize = RetentionPlanner.projectedRetentionDays(
-            clips, RetentionLimits(maxAgeDays = 365, maxSizeGb = 6), now,
+            clips, RetentionLimits(maxAgeDays = 365, maxSizeGb = 6), now, deviceFreeBytes = 100 * GB,
         )!!
         assertEquals(6.0, bySize, 0.5)
 
         val byAge = RetentionPlanner.projectedRetentionDays(
-            clips, RetentionLimits(maxAgeDays = 3, maxSizeGb = 1000), now,
+            clips, RetentionLimits(maxAgeDays = 3, maxSizeGb = 1000), now, deviceFreeBytes = 100 * GB,
         )!!
         assertEquals(3.0, byAge, 0.001)
     }
 
     @Test
     fun `projected retention says nothing rather than guessing from one clip`() {
-        assertNull(RetentionPlanner.projectedRetentionDays(listOf(clip("c", 1)), RetentionLimits(), now))
+        assertNull(RetentionPlanner.projectedRetentionDays(listOf(clip("c", 1)), RetentionLimits(), now, 100 * GB))
+    }
+
+    @Test
+    fun `projected retention counts only the space the phone really has`() {
+        // 1 GB/day, 10 GB held and 3 GB free over an 8 GB floor leaves room for 5 GB.
+        val clips = (1..10).map { clip("c$it", ageDays = (11 - it).toLong(), gb = 1) }
+        val days = RetentionPlanner.projectedRetentionDays(
+            clips, RetentionLimits(maxAgeDays = 365, maxSizeGb = 1000, minFreeSpaceGb = 8), now, 3 * GB,
+        )!!
+        assertEquals(5.0, days, 0.5)
     }
 }

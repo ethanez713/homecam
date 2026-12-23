@@ -326,6 +326,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                 history.map { ClipRef(it.id, it.startedAtMs, it.sizeBytes, it.pinned) },
                 current.retention.toRetentionLimits(),
                 System.currentTimeMillis(),
+                (state as? LiveState.Connected)?.status?.freeBytes?.takeIf { it > 0 },
             )
         }
     }

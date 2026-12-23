@@ -131,6 +131,7 @@ class ClipStore(
             dao.all().map { it.toRef() },
             policy.toRetentionLimits(),
             System.currentTimeMillis(),
+            directory.usableSpace,
         )
 
     /**

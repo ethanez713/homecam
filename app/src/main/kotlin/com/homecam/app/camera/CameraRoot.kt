@@ -94,7 +94,7 @@ private fun CameraContent(onSwitchRole: () -> Unit) {
             val refs = graph.database.clips().all()
                 .map { ClipRef(it.id, it.startedAtMs, it.sizeBytes, it.pinned) }
             RetentionPlanner.projectedRetentionDays(
-                refs, settings.retention.toRetentionLimits(), System.currentTimeMillis(),
+                refs, settings.retention.toRetentionLimits(), System.currentTimeMillis(), context.filesDir.usableSpace,
             )
         }.getOrNull()
     }

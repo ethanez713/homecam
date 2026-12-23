@@ -87,12 +87,14 @@ object RetentionPlanner {
 
     /**
      * "≈ 9 days at current rate", which is the number worth showing — far more useful
-     * than the raw limits. Null when there is not enough history to say.
+     * than the raw limits. Null when there is not enough history to say. [deviceFreeBytes]
+     * is null where the camera's free space is not known, and then only the limits count.
      */
     fun projectedRetentionDays(
         clips: List<ClipRef>,
         limits: RetentionLimits,
         nowMs: Long,
+        deviceFreeBytes: Long?,
     ): Double? {
         val unpinned = clips.filterNot { it.pinned }
         if (unpinned.size < 2) return null
@@ -101,8 +103,9 @@ object RetentionPlanner {
         if (spanDays <= 0.0) return null
         val bytesPerDay = unpinned.sumOf { it.sizeBytes }.toDouble() / spanDays
         if (bytesPerDay <= 0.0) return null
-        val budget = (limits.maxSizeBytes - clips.filter { it.pinned }.sumOf { it.sizeBytes })
-            .coerceAtLeast(0).toDouble()
+        val underCeiling = limits.maxSizeBytes - clips.filter { it.pinned }.sumOf { it.sizeBytes }
+        val aboveFloor = deviceFreeBytes?.let { unpinned.sumOf { clip -> clip.sizeBytes } + it - limits.minFreeBytes }
+        val budget = minOf(underCeiling, aboveFloor ?: Long.MAX_VALUE).coerceAtLeast(0)
         return minOf(budget / bytesPerDay, limits.maxAgeDays.toDouble())
     }
 }
