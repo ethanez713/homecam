@@ -24,6 +24,7 @@ import org.java_websocket.handshake.ServerHandshake
 import java.net.URI
 import java.security.MessageDigest
 import java.nio.ByteBuffer
+import javax.net.ssl.SSLParameters
 
 /**
  * The viewer's end of the signaling plane. Two things must both hold before this is a
@@ -97,6 +98,10 @@ class SignalingClient(
     private var closeReason: Bye.Reason = Bye.Reason.UNSPECIFIED
     private var closeDetail = ""
 
+    private val tls = PinnedTls.clientContext(camera.spki) { certificate ->
+        servedCertificateHash = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+    }
+
     private val socket = object : WebSocketClient(URI("wss://$host:$port${Signaling.PATH}")) {
         override fun onOpen(handshakedata: ServerHandshake) {
             val bound = servedCertificateHash
@@ -113,6 +118,11 @@ class SignalingClient(
                 pairingToken = pairingToken,
             )
             send(SignalMessage.newBuilder().setHello(handshake.hello()).build().toByteArray())
+        }
+
+        override fun onSetSSLParameters(sslParameters: SSLParameters) {
+            super.onSetSSLParameters(sslParameters)
+            sslParameters.protocols = PinnedTls.protocolsOf(tls)
         }
 
         override fun onMessage(message: String) = close()
@@ -138,10 +148,7 @@ class SignalingClient(
     }
 
     init {
-        val context = PinnedTls.clientContext(camera.spki) { certificate ->
-            servedCertificateHash = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
-        }
-        socket.setSocketFactory(context.socketFactory)
+        socket.setSocketFactory(tls.socketFactory)
         socket.connectionLostTimeout = 30
     }
 

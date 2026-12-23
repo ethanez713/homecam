@@ -10,34 +10,31 @@ import org.junit.Test
 
 class ConnectionLimiterTest {
 
+    private class Connection { var open = true }
+
+    private fun ConnectionLimiter.admit(address: String, connection: Connection = Connection()) =
+        tryAdmit(address) { connection.open }
+
     @Test
     fun `one address cannot hold more than its share`() {
         val limiter = ConnectionLimiter(maxTotal = 10, maxPerAddress = 2)
-        assertTrue(limiter.tryAdmit("a"))
-        assertTrue(limiter.tryAdmit("a"))
-        assertFalse(limiter.tryAdmit("a"))
-        assertTrue("another address is unaffected", limiter.tryAdmit("b"))
+        assertTrue(limiter.admit("a"))
+        assertTrue(limiter.admit("a"))
+        assertFalse(limiter.admit("a"))
+        assertTrue("another address is unaffected", limiter.admit("b"))
     }
 
     @Test
-    fun `the total is capped and a release frees exactly one slot`() {
+    fun `the total is capped and a closed connection frees exactly one slot`() {
         val limiter = ConnectionLimiter(maxTotal = 3, maxPerAddress = 3)
-        assertTrue(limiter.tryAdmit("a"))
-        assertTrue(limiter.tryAdmit("b"))
-        assertTrue(limiter.tryAdmit("c"))
-        assertFalse(limiter.tryAdmit("d"))
-        limiter.release("b")
-        assertEquals(2, limiter.open())
-        assertTrue(limiter.tryAdmit("d"))
-        assertFalse(limiter.tryAdmit("e"))
-    }
-
-    @Test
-    fun `releasing an address that was never admitted changes nothing`() {
-        val limiter = ConnectionLimiter(maxTotal = 1, maxPerAddress = 1)
-        limiter.release("ghost")
-        assertTrue(limiter.tryAdmit("a"))
-        assertFalse(limiter.tryAdmit("b"))
+        val closing = Connection()
+        assertTrue(limiter.admit("a"))
+        assertTrue(limiter.admit("b", closing))
+        assertTrue(limiter.admit("c"))
+        assertFalse(limiter.admit("d"))
+        closing.open = false
+        assertTrue(limiter.admit("d"))
+        assertFalse(limiter.admit("e"))
     }
 
     @Test

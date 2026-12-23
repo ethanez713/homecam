@@ -3,34 +3,27 @@ package com.homecam.core.signaling
 /**
  * Bounds how many connections the signaling port will hold open, in total and per source
  * address, so a peer that can reach the port cannot park thousands of half-open sessions on
- * a phone that is also encoding video. A refused connection is closed before it can ask for
- * anything. Limits are generous for a household: a viewer that reconnects while its old
- * socket is still waiting out the lost-connection timeout holds two.
+ * a phone that is also encoding video. Limits are generous for a household: a viewer that
+ * reconnects while its old socket is still waiting out the lost-connection timeout holds two.
+ *
+ * A slot is held for as long as the connection says it is open, so there is nothing to hand
+ * back and no way to forget to.
  */
 class ConnectionLimiter(
     private val maxTotal: Int = MAX_TOTAL,
     private val maxPerAddress: Int = MAX_PER_ADDRESS,
 ) {
-    private val perAddress = mutableMapOf<String, Int>()
-    private var total = 0
+    private class Held(val address: String, val isOpen: () -> Boolean)
+
+    private val held = mutableListOf<Held>()
 
     @Synchronized
-    fun tryAdmit(address: String): Boolean {
-        if (total >= maxTotal || (perAddress[address] ?: 0) >= maxPerAddress) return false
-        total++
-        perAddress[address] = (perAddress[address] ?: 0) + 1
+    fun tryAdmit(address: String, isOpen: () -> Boolean): Boolean {
+        held.removeAll { !it.isOpen() }
+        if (held.size >= maxTotal || held.count { it.address == address } >= maxPerAddress) return false
+        held += Held(address, isOpen)
         return true
     }
-
-    @Synchronized
-    fun release(address: String) {
-        val held = perAddress[address] ?: return
-        total--
-        if (held <= 1) perAddress.remove(address) else perAddress[address] = held - 1
-    }
-
-    @Synchronized
-    fun open(): Int = total
 
     companion object {
         const val MAX_TOTAL = 12

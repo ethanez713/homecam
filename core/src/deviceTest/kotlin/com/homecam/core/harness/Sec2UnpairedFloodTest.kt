@@ -148,9 +148,11 @@ class Sec2UnpairedFloodTest {
                 verdicts.add(ok to "${if (ok) "PASS" else "FAIL"}: $line\n$evidence")
             }
             val doorCloses = door.get()
+            // Over the limit the camera closes the socket before TLS, which the client sees as a failed open.
+            val refused = doorCloses + openFailures.get()
             verdict(
                 SIXTH,
-                doorCloses >= 6 && limitOwn < doorCloses,
+                refused >= 6 && limitOwn < refused,
                 "doorCloses=$doorCloses peerCloses=${peerCloses.get()} openFailures=${openFailures.get()} limitRows=$limitOwn",
             )
             verdict(FRAME, frameOk, frameEvidence)

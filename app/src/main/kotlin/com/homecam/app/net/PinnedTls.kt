@@ -90,11 +90,16 @@ object PinnedTls {
 
     /**
      * TLS 1.3 where the platform has it (Android 10+), which encrypts the certificate and is
-     * AEAD-only, and 1.2 where it does not. Both stay behind the same key pin; the
-     * context never enables anything older than 1.2.
+     * AEAD-only, and 1.2 where it does not. Both stay behind the same key pin.
      */
     private fun newContext(): SSLContext =
         runCatching { SSLContext.getInstance("TLSv1.3") }.getOrElse { SSLContext.getInstance("TLSv1.2") }
+
+    /** Set on every connection, because a context's own defaults include 1.0 and 1.1 on older Android. */
+    fun protocolsOf(context: SSLContext): Array<String> =
+        context.supportedSSLParameters.protocols.filter { it in PROTOCOLS }.toTypedArray()
+
+    private val PROTOCOLS = setOf("TLSv1.3", "TLSv1.2")
 
     private const val ALIAS = "homecam"
 }

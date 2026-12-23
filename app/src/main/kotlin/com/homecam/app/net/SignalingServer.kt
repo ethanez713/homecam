@@ -33,7 +33,6 @@ import org.java_websocket.extensions.DefaultExtension
 import org.java_websocket.framing.CloseFrame
 import org.java_websocket.protocols.Protocol
 import org.java_websocket.handshake.ClientHandshake
-import org.java_websocket.server.DefaultSSLWebSocketServerFactory
 import org.java_websocket.server.WebSocketServer
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
@@ -146,14 +145,17 @@ class SignalingServer(
     }
 
     private val sessions = java.util.concurrent.ConcurrentHashMap<WebSocket, PeerSession>()
-    private val limiter = ConnectionLimiter()
     private val rejections = RejectionCoalescer()
     private val scope: CoroutineScope get() = graph.scope
 
     init {
         isReuseAddr = true
         connectionLostTimeout = 30
-        setWebSocketFactory(DefaultSSLWebSocketServerFactory(PinnedTls.serverContext(graph.identity)))
+        setWebSocketFactory(
+            BoundedTlsFactory(
+                PinnedTls.serverContext(graph.identity), ConnectionLimiter(), ::onRefused, ::closeUnlessAuthenticated,
+            )
+        )
         // A revoke has to reach a live connection, not just the next one (§2.6).
         node.onRevoked = { fingerprint -> disconnect(fingerprint, Bye.Reason.REVOKED) }
     }
@@ -192,24 +194,26 @@ class SignalingServer(
             conn.close()
             return
         }
-        val address = conn.remoteSocketAddress?.address?.hostAddress ?: "unknown"
-        if (!limiter.tryAdmit(address)) {
-            noteRefusal(address, "limit", "too many connections")
-            logTls(conn, accepted = false, reason = "limit")
-            conn.close()
-            return
-        }
         logTls(conn, accepted = true)
         val session = PeerSession(conn)
         sessions[conn] = session
         session.pump = scope.launch {
             for (message in session.inbox) handleOrClose(session, message)
         }
-        // A peer that never completes the handshake holds a socket, a coroutine and a TLS
-        // session for as long as connectionLostTimeout lets it; a real viewer is done in under a second.
+    }
+
+    private fun onRefused(address: String) {
+        noteRefusal(address, "limit", "too many connections")
+        graph.diagnostics.tls("none", address, accepted = false, reason = "limit")
+    }
+
+    /** A peer may not sit on one of the few slots without proving who it is; a real viewer takes under a second. */
+    private fun closeUnlessAuthenticated(conn: WebSocket) {
         scope.launch {
             delay(PRE_AUTH_TIMEOUT_MS)
-            if (sessions[conn] === session && !session.authenticated) reject(session, Bye.Reason.AUTH_FAILED, "timeout")
+            val session = sessions[conn]
+            if (session == null) conn.closeConnection(CloseFrame.NORMAL, "timeout")
+            else if (!session.authenticated) reject(session, Bye.Reason.AUTH_FAILED, "timeout")
         }
     }
 
@@ -237,7 +241,6 @@ class SignalingServer(
 
     override fun onClose(conn: WebSocket, code: Int, reason: String?, remote: Boolean) {
         val session = sessions.remove(conn) ?: return
-        limiter.release(session.sourceIp)
         session.inbox.close()
         scope.launch { session.rpc.failAllPending("signaling channel closed") }
         session.pump?.cancel()
