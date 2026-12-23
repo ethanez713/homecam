@@ -2,10 +2,12 @@ package com.homecam.app.viewer
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -127,10 +129,23 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
     var phrase by remember(camera.fingerprint, attempt, foreground) { mutableStateOf("") }
     var via by remember(camera.fingerprint, attempt, foreground) { mutableStateOf("") }
     var mediaStarted by remember(camera.fingerprint, attempt, foreground) { mutableStateOf(false) }
-    // Survives a reconnect: Turn off asks the next connection to clear privacy before watching.
+    // Turn off, asked for without a connection, holds for the next attempt and no longer: a camera
+    // that comes back hours later must still be private.
     var disarmPrivacy by remember(camera.fingerprint) { mutableStateOf(false) }
     var alertsOn by remember { mutableStateOf(AlertPreferences.enabled(context)) }
     var healthAlertsOn by remember { mutableStateOf(AlertPreferences.health(context)) }
+    val askForMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            toast = "Talk needs the microphone. Allow it for homecam in Android's settings."
+            return@rememberLauncherForActivityResult
+        }
+        // The session opened without a microphone to send, so it is negotiated again.
+        edit(scope, session, say) {
+            it.restart()
+            if (liveQuality != 0) it.setLiveResolution(liveQuality)
+            say("Talk is ready.")
+        }
+    }
     // Without it Android 13+ drops every alert notification without telling anyone.
     val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var remoteAddress by remember(camera.fingerprint) {
@@ -442,7 +457,14 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                         micOn = mic,
                         zoom = zoom,
                         onTorch = { on -> torch = on; scope.request("torch") { it.setTorch(on) } },
-                        onMic = { on -> mic = on; scope.request("push to talk") { it.setPushToTalk(on) } },
+                        onMic = { on ->
+                            if (on && !mayRecord(context)) {
+                                askForMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                mic = on
+                                scope.request("push to talk") { it.setPushToTalk(on) }
+                            }
+                        },
                         onZoom = { value ->
                             zoom = value
                             val id = settings?.let(LensSelections::primaryOf)
