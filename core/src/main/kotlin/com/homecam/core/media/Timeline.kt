@@ -24,8 +24,8 @@ class Timeline(clips: List<Clip>, spans: List<EventSpan> = emptyList()) {
 
     fun clamp(timeMs: Long): Long = timeMs.coerceIn(startMs, endMs)
 
-    /** The clip recorded at [timeMs], or null in a gap. */
-    fun clipAt(timeMs: Long): Clip? = clips.lastOrNull { it.startedAtMs <= timeMs }?.takeIf { timeMs < it.endMs }
+    /** The clip recorded at [timeMs], the later-starting one when two lenses overlap, or null in a gap. */
+    fun clipAt(timeMs: Long): Clip? = clips.lastOrNull { it.startedAtMs <= timeMs && timeMs < it.endMs }
 
     /**
      * Where opening [clip] should start: its first detection, or its beginning when nothing

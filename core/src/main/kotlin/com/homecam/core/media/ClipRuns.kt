@@ -4,7 +4,7 @@ import com.homecam.proto.Clip
 
 /**
  * Continuous recording writes one clip every couple of minutes, so a night is hundreds of
- * rows. A run is a stretch of clips each starting where the last one ended — one thing to
+ * rows. A run is a stretch of clips each starting where the footage before it ended — one thing to
  * look at, not sixty.
  */
 data class ClipRun(val clips: List<Clip>) {
@@ -21,11 +21,16 @@ object ClipRuns {
     /** Newest run first, and newest clip first inside each, whatever order [clips] came in. */
     fun group(clips: List<Clip>, maxGapMs: Long = DEFAULT_MAX_GAP_MS): List<ClipRun> {
         val runs = mutableListOf<MutableList<Clip>>()
+        var runEndMs = 0L
         for (clip in clips.sortedBy { it.startedAtMs }) {
-            val previous = runs.lastOrNull()?.last()
-            val continues = previous != null &&
-                clip.startedAtMs - (previous.startedAtMs + previous.durationMs) <= maxGapMs
-            if (continues) runs.last() += clip else runs += mutableListOf(clip)
+            val clipEndMs = clip.startedAtMs + clip.durationMs
+            if (runs.isNotEmpty() && clip.startedAtMs - runEndMs <= maxGapMs) {
+                runs.last() += clip
+                runEndMs = maxOf(runEndMs, clipEndMs)
+            } else {
+                runs += mutableListOf(clip)
+                runEndMs = clipEndMs
+            }
         }
         return runs.asReversed().map { ClipRun(it.asReversed()) }
     }

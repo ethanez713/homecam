@@ -30,6 +30,13 @@ class ClipRunsTest {
     }
 
     @Test
+    fun `a short clip on the other lens does not split a run`() {
+        val runs = ClipRuns.group(listOf(clip("a", 0, 120), clip("other", 10, 20), clip("b", 120, 120)))
+
+        assertEquals(1, runs.size)
+    }
+
+    @Test
     fun `a run carries the labels and pin of every clip in it`() {
         val run = ClipRuns.group(
             listOf(clip("a", 0, 120, "person"), clip("b", 120, 120, pinned = true), clip("c", 240, 120, "pet", "person"))

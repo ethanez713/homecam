@@ -33,6 +33,14 @@ class TimelineTest {
     }
 
     @Test
+    fun `an instant after a short clip on one lens still finds the longer clip on the other`() {
+        val wide = clip("wide", 0, 120).toBuilder().setLensId("back-wide").build()
+        val front = clip("front", 10, 20).toBuilder().setLensId("front").build()
+
+        assertEquals("wide", Timeline(listOf(wide, front)).clipAt(60_000)?.id)
+    }
+
+    @Test
     fun `an instant in a gap finds nothing, and playback resumes at the next clip`() {
         assertNull(timeline.clipAt(400_000))
         assertEquals("c", timeline.firstClipFrom(400_000)?.id)
