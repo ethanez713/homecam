@@ -59,9 +59,6 @@ android {
 
     // org.webrtc and android.graphics types load in a JVM test as stubs that do nothing.
     testOptions { unitTests.isReturnDefaultValues = true }
-
-    sourceSets["main"].kotlin.srcDir("src/main/kotlin")
-    sourceSets["androidTest"].kotlin.srcDir("src/androidTest/kotlin")
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
@@ -76,7 +73,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.service)
-    implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
 
     implementation(platform(libs.compose.bom))
@@ -111,7 +107,6 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.room.testing)
     androidTestImplementation(libs.kotlinx.coroutines.test)
-    androidTestImplementation(libs.androidx.test.espresso.core)
 }
 
 /**

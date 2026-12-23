@@ -37,8 +37,6 @@ class DeviceIdentity private constructor(
 
     override val identity = IdentityKey(certificate.publicKey.encoded)
 
-    val certificateDer: ByteArray get() = certificate.encoded
-
     /** What the viewer pins at pairing time and checks on every connection after it. */
     val certificateFingerprint: ByteArray
         get() = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)

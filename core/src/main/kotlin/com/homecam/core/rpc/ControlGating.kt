@@ -32,17 +32,4 @@ object ControlGating {
         soundDetection = capabilities.soundDetection,
         hardwareProtection = capabilities.hardwareProtection,
     )
-
-    /** One short line for a disabled control, so it says why rather than vanishing. */
-    fun reasonUnavailable(control: Control): String = when (control) {
-        Control.TORCH -> "This camera has no flash."
-        Control.PUSH_TO_TALK -> "This camera has no speaker."
-        Control.LENS_SWITCH -> "This camera has only one lens."
-        Control.SIREN -> "This camera has no siren."
-        Control.SPOTLIGHT -> "This camera has no spotlight."
-        Control.SOUND_DETECTION -> "This camera cannot detect sound."
-        Control.HARDWARE_PROTECTION -> "This camera cannot watch its own heat and battery."
-    }
-
-    enum class Control { TORCH, PUSH_TO_TALK, LENS_SWITCH, SIREN, SPOTLIGHT, SOUND_DETECTION, HARDWARE_PROTECTION }
 }
