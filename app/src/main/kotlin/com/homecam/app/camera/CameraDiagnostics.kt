@@ -345,10 +345,15 @@ class CameraDiagnostics(context: Context, directory: File = File(context.filesDi
     }
 
     /** The previous run ended in a kill if the last line written was anything but a clean stop. */
+    /** Work still winding down can log after the stop, so the stop need not be the last line of its run. */
     private fun lastRunWasKilled(): Boolean = runCatching {
         if (!file.exists()) return false
-        val last = file.useLines { lines -> lines.lastOrNull { it.isNotBlank() } } ?: return false
-        JSONObject(last).optString("event") != "service_stop"
+        file.useLines { lines ->
+            val last = lines.filter { "service_st" in it }
+                .map { JSONObject(it).optString("event") }
+                .lastOrNull { it == "service_start" || it == "service_stop" }
+            last == "service_start"
+        }
     }.getOrDefault(false)
 
     private companion object {
