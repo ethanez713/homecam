@@ -108,7 +108,7 @@ PLAN §6 shares one H.264 encode between the live session and the file, to keep 
 
 D11 lets the recorder pick a hardware HEVC encoder, at 60% of the H.264 bitrate for the same quality, and fall back when the phone has no hardware HEVC encoder. A software encoder would spend more battery than the smaller file saves. The live path stays H.264, because its bitrate is already chosen by congestion control. D10 writes fragmented MP4 with media3, so a power cut loses the open fragment. `MediaMuxer` would have left a file with no index. Both encoders read the same masked frames.
 
-### RPC uses whichever authenticated channel is up
+### RPC stays on the signaling socket
 
 PLAN §4.2 puts every non-media call on the WebRTC DataChannel. D5 sends RPC on the signaling WebSocket. That socket is already a direct, pinned, mutually authenticated connection to the camera, so reading the roster or the battery does not start an encoder. The cost is that a clip download and the session it runs beside share one socket, so the camera paces the download.
 
@@ -144,10 +144,10 @@ Resolved artifacts are checked against [`gradle/verification-metadata.xml`](grad
 ## Tests
 
 ```sh
-./gradlew :core:test
+./gradlew :core:test :app:testDebugUnitTest
 ```
 
-`:core:test` is pure JVM. It covers the protocol, crypto, handshake, RPC, audit chain, retention, and detection policy, and it needs no device.
+Neither needs a device. `:core:test` covers the protocol, crypto, handshake, RPC, audit chain, retention, and detection policy; `:app:testDebugUnitTest` covers the Android-side code that runs on a plain JVM.
 
 Instrumented tests need a device:
 

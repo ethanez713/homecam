@@ -21,6 +21,7 @@ emulator. `:app` is everything Android.
 ```sh
 source ~/android-tooling/env.sh
 ./gradlew :core:test                       # pure JVM, seconds
+./gradlew :app:testDebugUnitTest           # :app code that runs on a plain JVM
 ./gradlew :app:connectedDebugAndroidTest   # needs a device
 ./gradlew assembleDebug
 ```
