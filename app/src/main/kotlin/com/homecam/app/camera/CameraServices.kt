@@ -86,6 +86,7 @@ class CameraServices(
     private val viewerFingerprint: String,
     private val viewerIp: String,
     private val connectionId: String,
+    private val isConnected: (viewerFingerprint: String) -> Boolean,
 ) {
     private val actor = Actor(viewerFingerprint, viewerLabel, viewerIp)
     private val lensControl = LensControl(
@@ -483,7 +484,7 @@ class CameraServices(
                             .setPairedAtMs(row.pairedAtMs)
                             .setLastSeenMs(row.lastSeenMs)
                             .setSessions30D(node.sessionsIn30d(row.fingerprint))
-                            .setOnline(now - row.lastSeenMs < ONLINE_WINDOW_MS)
+                            .setOnline(isConnected(row.fingerprint))
                             .build()
                     }
                 )
@@ -585,7 +586,6 @@ class CameraServices(
     }
 
     private companion object {
-        const val ONLINE_WINDOW_MS = 60_000L
         const val DEFAULT_CLIP_ROWS = 100
         const val MAX_CLIP_ROWS = 1_000
         const val CLIP_CHUNK_BYTES = 48 * 1024

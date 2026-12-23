@@ -374,6 +374,9 @@ class SignalingServer(
                     viewerFingerprint = outcome.viewer.shortFingerprint,
                     viewerIp = session.sourceIp,
                     connectionId = session.id,
+                    isConnected = { fingerprint ->
+                        sessions.values.any { it.viewer?.shortFingerprint == fingerprint }
+                    },
                 ).registerOn(session.rpc)
                 listener?.onAuthenticated(session)
             }
