@@ -72,6 +72,9 @@ class SignalingServer(
 
     var listener: Listener? = null
 
+    /** The port could not be opened, or the server died. It does not come back; a new one has to be made. */
+    var onFailed: ((Exception) -> Unit)? = null
+
     val statusProvider = RuntimeStatusProvider(graph, node)
 
     /** Set by [com.homecam.app.camera.CameraService] once the capture pipeline is up. */
@@ -263,10 +266,13 @@ class SignalingServer(
         }
     }
 
-    /** The library reports a peer's bad frame here and then closes it, so [onClose] does the cleaning up. */
+    /**
+     * The library reports a peer's bad frame here and then closes it, so [onClose] does the
+     * cleaning up. With no connection named, it is the server itself that has stopped.
+     */
     override fun onError(conn: WebSocket?, ex: Exception) {
         Log.w(TAG, "signaling error", ex)
-        conn?.close()
+        if (conn != null) conn.close() else onFailed?.invoke(ex)
     }
 
     private fun isDownload(message: SignalMessage): Boolean =

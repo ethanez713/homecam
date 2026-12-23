@@ -85,7 +85,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     private lateinit var graph: AppGraph
     private lateinit var node: CameraNode
-    private var server: SignalingServer? = null
+    @Volatile private var server: SignalingServer? = null
     private var mdns: MdnsAdvertiser? = null
     private lateinit var binder: CameraBinder
     private lateinit var clips: ClipStore
@@ -209,14 +209,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         tailnet = TailnetMonitor(graph, ::onTailnet)
         startClipRollover()
 
-        server = SignalingServer(graph, node).also {
-            it.listener = this
-            it.mediaController = this
-            it.clipStore = clips
-            it.statusProvider.hardware = hardware
-            it.statusProvider.secondaryPaused = secondaryPaused
-            it.start()
-        }
+        startServer()
         alerts = Alerts(graph)
         audioDetection = AudioDetectionPipeline(
             context = this,
@@ -250,6 +243,27 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         runningInstance = this
         running.value = true
         watchFrames()
+    }
+
+    private fun startServer() {
+        server = SignalingServer(graph, node).also {
+            it.listener = this
+            it.mediaController = this
+            it.clipStore = clips
+            it.statusProvider.hardware = hardware
+            it.statusProvider.secondaryPaused = secondaryPaused
+            it.onFailed = { cause -> replaceServer(it, cause) }
+            it.start()
+        }
+    }
+
+    /** A camera nobody can reach looks, from the hallway, exactly like one that works. */
+    private fun replaceServer(failed: SignalingServer, cause: Exception) {
+        graph.diagnostics.error("signaling", cause.toString())
+        lifecycleScope.launch {
+            kotlinx.coroutines.delay(SERVER_RETRY_MS)
+            if (server === failed) startServer()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -1589,6 +1603,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         private const val PAUSED_CHANNEL_ID = "homecam.camera.paused"
         private const val AUTO_SPOTLIGHT_MS = 20_000L
         private const val SHUTDOWN_GRACE_MS = 1_000
+        private const val SERVER_RETRY_MS = 5_000L
         private const val RESUME_COOLDOWN_MS = 3_000L
         private const val ACTION_RESUME_CAPTURE = "com.homecam.app.camera.RESUME_CAPTURE"
         // ROLLOVER_TICK_MS is 2s, so 150 ticks ≈ a heartbeat every 5 minutes.
