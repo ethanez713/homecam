@@ -16,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
+import kotlin.math.ceil
 
 /**
  * The timestamp overlay is burned into the I420 frame the privacy mask already reads
@@ -132,8 +133,8 @@ class OsdTest {
         val box = raster.bounds(SIZE, SIZE, 0, ALIAS)
         assertNotNull(box)
         val overlay = box!!
-        val maskRight = (0.4f * SIZE).toInt()
-        val maskBottom = (0.4f * SIZE).toInt()
+        val maskRight = ceil(0.4f * SIZE).toInt()
+        val maskBottom = ceil(0.4f * SIZE).toInt()
 
         assertEquals(16, on.y[20 * on.strideY + 20].toInt() and 0xFF)
         assertEquals(40, on.y[200 * on.strideY + 200].toInt() and 0xFF)
@@ -151,8 +152,8 @@ class OsdTest {
         assertTrue("overlay did not change the frame", overlayDiffs > 0)
 
         val chroma = (SIZE + 1) / 2
-        val maskChromaRight = (0.4f * chroma).toInt()
-        val maskChromaBottom = (0.4f * chroma).toInt()
+        val maskChromaRight = ceil(0.4f * chroma).toInt()
+        val maskChromaBottom = ceil(0.4f * chroma).toInt()
         for (row in 0 until chroma) {
             for (col in 0 until chroma) {
                 val uChanged = pristine.u[row * pristine.strideU + col] != on.u[row * on.strideU + col]

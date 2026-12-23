@@ -57,6 +57,9 @@ android {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
     }
 
+    // org.webrtc and android.graphics types load in a JVM test as stubs that do nothing.
+    testOptions { unitTests.isReturnDefaultValues = true }
+
     sourceSets["main"].kotlin.srcDir("src/main/kotlin")
     sourceSets["androidTest"].kotlin.srcDir("src/androidTest/kotlin")
 }

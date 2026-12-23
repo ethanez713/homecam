@@ -1,5 +1,7 @@
 package com.homecam.app.media
 
+import com.homecam.core.lens.FocusMap
+import com.homecam.core.media.FrameRect
 import com.homecam.proto.PrivacyMask
 import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
@@ -7,6 +9,8 @@ import org.webrtc.VideoProcessor
 import org.webrtc.VideoSink
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Blanks masked regions **in the frame, before it reaches the encoder** (§2.8), so masked
@@ -81,6 +85,7 @@ class PrivacyMaskProcessor(
         extraSinks.forEach { it.onFrame(frame) }
     }
 
+    /** The returned frame owns the readback memory: it is freed when the last consumer releases it. */
     private fun render(
         frame: VideoFrame,
         rects: List<PrivacyMask.Rect>,
@@ -89,54 +94,62 @@ class PrivacyMaskProcessor(
         alias: String,
     ): VideoFrame? {
         val i420 = frame.buffer.toI420() ?: return null
-        val width = i420.width
-        val height = i420.height
+        try {
+            val width = i420.width
+            val height = i420.height
 
-        val y = i420.dataY.duplicate()
-        val u = i420.dataU.duplicate()
-        val v = i420.dataV.duplicate()
+            val y = i420.dataY.duplicate()
+            val u = i420.dataU.duplicate()
+            val v = i420.dataV.duplicate()
 
-        for (rect in rects) {
-            blank(y, i420.strideY, width, height, rect, luma = true)
-            blank(u, i420.strideU, (width + 1) / 2, (height + 1) / 2, rect, luma = false)
-            blank(v, i420.strideV, (width + 1) / 2, (height + 1) / 2, rect, luma = false)
-        }
-        if (burn) {
-            raster.draw(
-                y, u, v,
-                i420.strideY, i420.strideU, i420.strideV,
-                width, height, rotation, alias,
+            for (rect in rects) {
+                val onBuffer = toBuffer(rect, rotation)
+                blank(y, i420.strideY, width, height, onBuffer, BLACK_LUMA)
+                blank(u, i420.strideU, (width + 1) / 2, (height + 1) / 2, onBuffer, NEUTRAL_CHROMA)
+                blank(v, i420.strideV, (width + 1) / 2, (height + 1) / 2, onBuffer, NEUTRAL_CHROMA)
+            }
+            if (burn) {
+                raster.draw(
+                    y, u, v,
+                    i420.strideY, i420.strideU, i420.strideV,
+                    width, height, rotation, alias,
+                )
+            }
+
+            val masked = JavaI420Buffer.wrap(
+                width, height,
+                y, i420.strideY, u, i420.strideU, v, i420.strideV,
+                i420::release,
             )
+            return VideoFrame(masked, rotation, frame.timestampNs)
+        } catch (e: RuntimeException) {
+            i420.release()
+            throw e
         }
-
-        val copy = JavaI420Buffer.wrap(
-            width, height,
-            y, i420.strideY, u, i420.strideU, v, i420.strideV,
-            null,
-        )
-        i420.release()
-        return VideoFrame(copy, rotation, frame.timestampNs)
     }
 
-    /**
-     * Black in I420 is Y=16 and U=V=128, not zero everywhere: zeroing the chroma planes
-     * gives a green rectangle rather than a black one.
-     */
+    /** A mask is drawn on the upright picture; the buffer is that picture before [rotation] is applied. */
+    private fun toBuffer(rect: PrivacyMask.Rect, rotation: Int): FrameRect {
+        val (x1, y1) = FocusMap.toSensor(rect.left, rect.top, rotation)
+        val (x2, y2) = FocusMap.toSensor(rect.right, rect.bottom, rotation)
+        return FrameRect(minOf(x1, x2), minOf(y1, y2), maxOf(x1, x2), maxOf(y1, y2))
+    }
+
+    /** Rounds outward, so a pixel the mask only partly covers is blanked. */
     private fun blank(
         plane: ByteBuffer,
         stride: Int,
         planeWidth: Int,
         planeHeight: Int,
-        rect: PrivacyMask.Rect,
-        luma: Boolean,
+        rect: FrameRect,
+        value: Byte,
     ) {
-        val left = (rect.left.coerceIn(0f, 1f) * planeWidth).toInt()
-        val right = (rect.right.coerceIn(0f, 1f) * planeWidth).toInt()
-        val top = (rect.top.coerceIn(0f, 1f) * planeHeight).toInt()
-        val bottom = (rect.bottom.coerceIn(0f, 1f) * planeHeight).toInt()
+        val left = floor(rect.left * planeWidth).toInt()
+        val right = ceil(rect.right * planeWidth).toInt()
+        val top = floor(rect.top * planeHeight).toInt()
+        val bottom = ceil(rect.bottom * planeHeight).toInt()
         if (right <= left || bottom <= top) return
 
-        val value = if (luma) BLACK_LUMA else NEUTRAL_CHROMA
         val row = ByteArray(right - left) { value }
         for (line in top until bottom) {
             val offset = line * stride + left
@@ -148,6 +161,7 @@ class PrivacyMaskProcessor(
     }
 
     private companion object {
+        // Black in I420 is Y=16 and U=V=128: zeroing the chroma planes gives a green rectangle.
         const val BLACK_LUMA: Byte = 16
         const val NEUTRAL_CHROMA: Byte = -128  // 128 unsigned
     }

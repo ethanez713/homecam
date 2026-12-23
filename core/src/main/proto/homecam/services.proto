@@ -219,7 +219,7 @@ message DetectionZone {
   string lens_id = 3;
 }
 
-// Normalised rectangles blanked in the frame before it reaches the encoder, so
+// Rectangles on the upright picture, 0..1, blanked in the frame before it reaches the encoder, so
 // masked areas exist in neither the live stream nor the recording (§2.8).
 // [lens_id] is how an edit names its lens and is cleared when the mask is stored.
 // Empty means the primary lens at the time of the call.
