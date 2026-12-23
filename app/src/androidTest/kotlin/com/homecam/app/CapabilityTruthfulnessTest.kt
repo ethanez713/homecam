@@ -16,7 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Phase 2.2: the camera's advertised capabilities must match what this device actually
+ * The camera's advertised capabilities must match what this device actually
  * reports, not a hardcoded list — a phone with no flash must say torch=false. Asserted
  * against the same platform queries the provider reads, so it holds on whatever device runs it.
  */

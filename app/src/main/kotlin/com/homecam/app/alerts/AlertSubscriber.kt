@@ -153,7 +153,7 @@ class AlertSubscriber : LifecycleService() {
 
     /**
      * How long after the push server had the message this phone actually surfaced it —
-     * the Doze delay GATE-F point 2 is looking for. The server's own `time` is the
+     * the delay Doze adds. The server's own `time` is the
      * reference so the two phones' clocks need not agree.
      */
     private fun record(message: JSONObject, repeat: Boolean, kind: AlertKind) {

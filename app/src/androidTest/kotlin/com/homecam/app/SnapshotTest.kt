@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 import org.webrtc.JavaI420Buffer
 
 /**
- * Phase 1.3: a snapshot is a JPEG off the live capture whose dimensions are the capture
+ * A snapshot is a JPEG off the live capture whose dimensions are the capture
  * format's, and when capture is not running the caller gets an UNAVAILABLE rather than a
  * blank frame. The full running-capture path is exercised by running the app on a device;
  * these cover the two properties that can be pinned without a live camera.

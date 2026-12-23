@@ -2,7 +2,7 @@ package com.homecam.core.media
 
 import com.homecam.proto.Clip
 
-/** Filtering clips by detection label (Phase 10.3), reusing the labels already on each clip. */
+/** Filtering clips by detection label, reusing the labels already on each clip. */
 object ClipFilter {
     /**
      * What the clip list shows. Footage in which nothing was detected is reached by scrubbing

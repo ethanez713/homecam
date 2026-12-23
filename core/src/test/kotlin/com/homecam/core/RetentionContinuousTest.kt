@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Phase 4.3/4.4: retention has to survive a writer that never stops. The free-space floor
+ * Retention has to survive a writer that never stops. The free-space floor
  * must win over the size ceiling and hold at every prune, and the projection has to fall by
  * an order of magnitude when the mode is continuous rather than detection.
  */

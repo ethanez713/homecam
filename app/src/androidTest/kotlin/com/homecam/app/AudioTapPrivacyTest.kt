@@ -14,7 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Phase 6.1 / GATE-E point 3, the privacy check: with the microphone setting off, the sound
+ * The privacy check: with the microphone setting off, the sound
  * tap does not listen at all — a camera that listens after being told not to is a bug of a
  * different kind from a missed detection.
  */

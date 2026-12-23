@@ -20,20 +20,19 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * A persistent, restart-surviving diagnostics log for the camera role, written for the
- * device gates — above all GATE-C's 24-hour soak. logcat is a ring buffer that wraps long
- * before a day is out and does not survive the process being killed, which is precisely the
- * failure GATE-C exists to catch; so the events that would explain a soak failure are
- * appended as JSON lines to app-private storage instead, where they outlive the run.
+ * A persistent, restart-surviving diagnostics log for the camera role, for finding out why a
+ * camera that ran unattended stopped or missed something. logcat is a ring buffer that wraps
+ * long before a day is out and does not survive the process being killed, which is precisely
+ * the failure worth explaining; so the events that would explain it are appended as JSON lines to app-private storage instead, where they outlive the run.
  *
  * Each line carries a per-process [run] id, so two `service_start` lines with different run
- * ids inside the soak window means the process was killed and restarted — and the
+ * ids and no reboot between them means the process was killed and restarted — and the
  * `prev_run_unclean` flag on a start says so outright, since a clean stop writes a
  * `service_stop` and a kill does not.
  *
- * Tier 0 by the effectiveness-metrics rule: one wide event per interesting occurrence, shape
- * not content, capped so it cannot grow without bound. Nothing here is read at runtime; it is
- * pulled and inspected by hand after a gate run (see docs/DECISIONS.md).
+ * One wide event per interesting occurrence, shape not content, capped so it cannot grow
+ * without bound. Apart from that flag nothing here is read at runtime: it is pulled off the
+ * phone and read with `tools/observe.py`.
  */
 class CameraDiagnostics(context: Context, directory: File = File(context.filesDir, "diagnostics")) {
 
@@ -279,7 +278,7 @@ class CameraDiagnostics(context: Context, directory: File = File(context.filesDi
 
     fun cameraRecovered() = event("camera_recovered") {}
 
-    /** The measured answer to which lenses can run at once (Phase 12.4); the fields are the probe's own. */
+    /** The measured answer to which lenses can run at once; the fields are the probe's own. */
     fun lensProbe(result: JSONObject) = event("lens_probe") {
         result.keys().forEach { put(it, result.get(it)) }
     }

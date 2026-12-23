@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * M9's stated verification: tamper a log row, and the chain must notice.
+ * Tamper with a log row, and the chain must notice.
  *
  * This runs against a real Room database rather than the pure-JVM chain test, because the
  * property that matters is about the *stored* log — somebody with the database file, not

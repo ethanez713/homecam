@@ -6,7 +6,7 @@ import com.homecam.proto.Capabilities
  * Turns a camera's advertised [Capabilities] into which optional viewer controls should be
  * offered. The dispatcher already makes an unsupported control a harmless no-op; this is
  * what stops the UI from *offering* it — a torch button on a phone with no flash is a
- * button that lies about what pressing it will do (Phase 2).
+ * button that lies about what pressing it will do.
  *
  * Only optional, hardware- or feature-dependent controls appear here. Things every camera
  * can always do — arm, alias, zoom, view clips — are not gated and are not listed.

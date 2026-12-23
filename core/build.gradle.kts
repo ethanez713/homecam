@@ -25,7 +25,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
-// GATE-SEC talks to a real camera, so this source set is not created — and therefore
+// The security checks against a paired camera talk to a real one, so this source set is not created — and therefore
 // not compiled, tested, or packaged — unless the camera address and adb serial are
 // passed in. :core:test and the assemble tasks do not depend on it.
 val deviceHost = findProperty("device.host") as String?
@@ -44,7 +44,7 @@ if (deviceHost != null && devicePort != null && deviceSerial != null) {
 
     tasks.register<Test>("deviceTest") {
         group = "verification"
-        description = "GATE-SEC against a camera. Not part of check or :core:test."
+        description = "Security checks against a real camera. Not part of check or :core:test."
         testClassesDirs = sourceSets.getByName("deviceTest").output.classesDirs
         classpath = sourceSets.getByName("deviceTest").runtimeClasspath
         useJUnit()

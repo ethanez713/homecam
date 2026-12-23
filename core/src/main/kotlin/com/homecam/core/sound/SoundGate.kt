@@ -1,7 +1,7 @@
 package com.homecam.core.sound
 
 /**
- * The decibel half of sound detection (Phase 6.2): fire once when the level rises above a
+ * The decibel half of sound detection: fire once when the level rises above a
  * threshold, and do not fire again until it has fallen back down and a refractory window
  * has passed. Without that hysteresis a single bang — whose level wobbles around the
  * threshold for a moment, and which echoes — produces a burst of events instead of one.

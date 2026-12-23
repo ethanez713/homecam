@@ -10,7 +10,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * A loud two-tone alarm through the camera phone's own speaker (Phase 8.1). It plays on the
+ * A loud two-tone alarm through the camera phone's own speaker. It plays on the
  * alarm stream so the phone's ring/media volume does not silence it, raises that stream to
  * full while it runs, and — the property that matters — stops itself after a timeout. A
  * siren that needs the app open to stop is a siren that gets the phone thrown in a drawer.

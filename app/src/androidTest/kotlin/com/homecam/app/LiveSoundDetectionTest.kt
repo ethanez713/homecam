@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 import org.webrtc.audio.JavaAudioDeviceModule.AudioSamples
 
 /**
- * Phase 6.7: during a live session Android silences the sound tap, so detection has to
+ * During a live session Android silences the sound tap, so detection has to
  * listen to the samples WebRTC captures. Those arrive on WebRTC's audio thread at 48 kHz.
  */
 @RunWith(AndroidJUnit4::class)

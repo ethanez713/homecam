@@ -30,7 +30,7 @@ data class PrunePlan(
     val freeBytesAfter: Long = 0,
     val minFreeBytes: Long = 0,
 ) {
-    /** The GATE-C invariant: after pruning, free space is at or above the configured floor. */
+    /** What pruning promises: after pruning, free space is at or above the configured floor. */
     val freeFloorHeld: Boolean get() = freeBytesAfter >= minFreeBytes
 }
 

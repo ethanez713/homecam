@@ -4,7 +4,7 @@ A two-phone home camera system. An old Android phone becomes the camera and the
 signaling server; your daily phone is the viewer. No cloud account, no subscription,
 no third box.
 
-> **Status:** M0–M9 are implemented. Seven places where the implementation diverged from
+> **Status:** M0–M9 are implemented. The places where the implementation diverged from
 > this document — and why — are recorded in [`DECISIONS.md`](DECISIONS.md); this file is
 > kept as written so the reasoning can be compared against what was actually built.
 

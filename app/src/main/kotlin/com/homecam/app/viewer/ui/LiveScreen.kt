@@ -98,10 +98,10 @@ data class LiveControls(
     val lenses: List<LensInfo> = emptyList(),
     val lens: String = "",
     val onLens: (String) -> Unit = {},
-    // Hidden when the camera's capabilities say it has no flash / no speaker (Phase 2).
+    // Hidden when the camera's capabilities say it has no flash / no speaker.
     val torchAvailable: Boolean = true,
     val pushToTalkAvailable: Boolean = true,
-    // The siren is a deliberate action, kept apart from the ordinary controls (Phase 8).
+    // The siren is a deliberate action, kept apart from the ordinary controls.
     val sirenAvailable: Boolean = false,
     val sirenOn: Boolean = false,
     val onSiren: (Boolean) -> Unit = {},

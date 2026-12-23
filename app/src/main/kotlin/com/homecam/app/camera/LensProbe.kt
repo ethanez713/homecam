@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.atan
 
 /**
- * Measures what the camera hardware can actually do at once (Phase 12.4). Whether two
+ * Measures what the camera hardware can actually do at once. Whether two
  * lenses can run together is a property of the phone's camera HAL and encoder budget, so
  * the answer comes from running them: every set the platform claims is concurrent, and
  * every pair of physical lenses inside a logical camera, is bound with an encoder per

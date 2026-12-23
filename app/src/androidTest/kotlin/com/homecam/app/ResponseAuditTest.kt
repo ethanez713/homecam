@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * Phase 8.4: a response action is an audited event, and recording it leaves the chain
+ * A response action is an audited event, and recording it leaves the chain
  * still verifying — the property the whole audit design rests on.
  */
 @RunWith(AndroidJUnit4::class)

@@ -65,14 +65,14 @@ class Alerts(private val graph: AppGraph) {
         }
     }
 
-    /** A response action fired (Phase 8), so the alert says what happened, not just what was seen. */
+    /** A response action fired, so the alert says what happened, not just what was seen. */
     fun onResponseAction(action: String) {
         send(Kind.DETECTION) {
             base().addLabels(action).build()
         }
     }
 
-    /** The camera protected itself, or stopped doing so (Phase 11). Says nothing about footage. */
+    /** The camera protected itself, or stopped doing so. Says nothing about footage. */
     fun onHealth(transition: HealthState, previous: HealthState) {
         healthPolicy.onChange(previous, transition, System.currentTimeMillis()).forEach { alert ->
             send(Kind.HEALTH) { base().addLabels(alert.label).build() }
@@ -107,7 +107,7 @@ class Alerts(private val graph: AppGraph) {
             val statuses = withinReserve.allowed.map { publisher.publish(it, payload) }
             val delivered = statuses.count(AlertPublisher::delivered)
             val failure = statuses.firstOrNull { it != AlertPublisher.NOT_SENT && !AlertPublisher.delivered(it) }
-            // The camera's half of GATE-F: whether it managed to post the alert at all. The
+            // The camera's half of delivery: whether it managed to post the alert at all. The
             // viewer arriving while locked (Doze) is checked on the receiving side.
             // A health label is a fixed token. Session and detection labels name people and
             // classes, and stay out of this line.

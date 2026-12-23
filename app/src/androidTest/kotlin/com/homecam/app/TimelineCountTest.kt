@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 import java.time.ZoneId
 
 /**
- * Phase 10.1: the density-strip counts for a range must total the number of events the
+ * The density-strip counts for a range must total the number of events the
  * timeline lists for that same range, so the strip and the list can never disagree. Both
  * derive from the same (clip × label) expansion; this pins that against a real database.
  */

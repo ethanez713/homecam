@@ -1,7 +1,7 @@
 package com.homecam.core.response
 
 /**
- * The two decisions Phase 8 makes that are worth testing away from Android: when the
+ * The two response decisions that are worth testing away from Android: when the
  * detection reminder is due, and when the automatic spotlight should engage. Both are pure
  * so the device wiring is only plumbing.
  */

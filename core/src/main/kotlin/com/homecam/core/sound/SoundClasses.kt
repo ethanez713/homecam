@@ -2,7 +2,7 @@ package com.homecam.core.sound
 
 /**
  * Maps YAMNet's 521 AudioSet classes onto the small user-facing set the viewer chooses
- * from (Phase 6.3), exactly as the vision model maps COCO onto person/vehicle/pet/package.
+ * from, exactly as the vision model maps COCO onto person/vehicle/pet/package.
  * Some of these are approximations — see models/README.md — and should be read as such.
  * Anything not in the map is not a sound this camera reports.
  */

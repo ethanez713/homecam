@@ -15,7 +15,7 @@ import com.homecam.proto.Capabilities
 import com.homecam.proto.Resolution
 
 /**
- * The camera's honest answer to "what can you do" (Phase 2). Every field is read from the
+ * The camera's honest answer to "what can you do". Every field is read from the
  * device — flash unit, microphone, lens count, encoder, supported sizes — rather than
  * hardcoded, so a phone with no torch says so and the viewer stops offering the button.
  *
@@ -39,7 +39,7 @@ object CapabilityProvider {
         return Capabilities.newBuilder()
             .setProtocolVersion(Protocol.VERSION)
             .setTorch(hasFlash)
-            // Phase 8: the siren is the phone's own speaker (always present); the spotlight
+            // The siren is the phone's own speaker (always present); the spotlight
             // is the torch, so it needs a flash unit.
             .setSiren(true)
             .setSpotlight(hasFlash)

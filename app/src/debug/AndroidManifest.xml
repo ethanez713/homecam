@@ -4,7 +4,7 @@
         <activity android:name=".debug.GalleryActivity" android:exported="true" android:theme="@style/Theme.Homecam" />
         <activity android:name=".debug.ThrottleProbeActivity" android:exported="false" />
         <!--
-            GATE-SEC arms pairing from adb. DUMP is a signature permission the shell
+            The security harness in core/src/deviceTest arms pairing from adb. DUMP is a signature permission the shell
             holds, so exported does not open this to other apps. This manifest is the
             debug source set; a release merge must not contain the receiver.
         -->

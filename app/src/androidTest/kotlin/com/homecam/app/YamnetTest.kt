@@ -12,10 +12,10 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Phase 6.3: the shipped classifier loads with a shape that matches its label file, runs on
+ * The shipped classifier loads with a shape that matches its label file, runs on
  * a synthetic clip, and only ever returns labels from the small user-facing set. This
  * catches a miswired model — the failure mode that produces confident nonsense rather than a
- * crash — without needing real sound, which is GATE-E's job.
+ * crash — without needing real sound.
  */
 @RunWith(AndroidJUnit4::class)
 class YamnetTest {

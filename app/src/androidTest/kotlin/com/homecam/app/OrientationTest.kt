@@ -13,7 +13,7 @@ import org.webrtc.JavaI420Buffer
 import org.webrtc.VideoFrame
 
 /**
- * Phase 1.1: a viewer's orientation is applied once, upstream of both the live track and
+ * A viewer's orientation is applied once, upstream of both the live track and
  * the recorder, by adding a quarter-turn to every delivered frame's rotation. What the
  * camera reports back in SessionStatus is exactly this value, so asserting the delivered
  * rotation asserts what a viewer would see reported.

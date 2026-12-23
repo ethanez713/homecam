@@ -12,13 +12,13 @@ import java.time.ZoneId
 import org.webrtc.audio.JavaAudioDeviceModule
 
 /**
- * The audio counterpart to [DetectionPipeline] (Phase 6). It listens only while the mic
+ * The audio counterpart to [DetectionPipeline]. It listens only while the mic
  * setting and sound detection are both on, fires on a decibel threshold with hysteresis,
  * and — when classification is on — labels the event with a recognised sound class instead
  * of a generic one. It reuses the vision detection schedule: a camera that ignores motion
  * at 3pm should ignore sound at 3pm too.
  *
- * The two detectors stay independent, as they are in Alfred; this owns its own capture and
+ * The two detectors stay independent; this owns its own capture and
  * shares nothing with the video path.
  */
 class AudioDetectionPipeline(
@@ -37,7 +37,7 @@ class AudioDetectionPipeline(
 
     val classifierAvailable: Boolean get() = classifier != null
 
-    /** Whether a microphone path is actually feeding detection — the privacy check for GATE-E. */
+    /** Whether a microphone path is actually feeding detection. */
     val listening: Boolean get() = !privacy && (tap.running || (live && shouldListen(settings())))
 
     var onListen: (feed: String, started: Boolean, reason: String) -> Unit = { _, _, _ -> }

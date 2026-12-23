@@ -79,7 +79,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Keeps the camera alive across days: the signaling server, the mDNS advertisement and
- * (from M4) the capture pipeline all hang off this. It is a foreground service of type
+ * the capture pipeline all hang off this. It is a foreground service of type
  * `camera` rather than `dataSync` because `dataSync` is capped at a few hours a day from
  * Android 15, which would quietly kill a camera that is supposed to run for weeks.
  */
@@ -1645,7 +1645,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         /**
          * Set by whoever asks for the start, so the diagnostics log says how it came up. A
          * new process that nobody in it asked for is Android restarting the sticky service
-         * after killing it — the event GATE-C point 4 looks for.
+         * after killing it.
          */
         @Volatile var startReason: String = "system"
 

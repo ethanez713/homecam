@@ -49,7 +49,7 @@ open('models/labelmap.txt','w').write(z.read('labelmap.txt').decode())
 "
 ```
 
-## Sound (Phase 6)
+## Sound
 
 `yamnet.tflite` — YAMNet audio event classifier, AudioSet 521-class, from Google's public
 MediaPipe model host. **Apache License 2.0.** 4.1 MB, 16 kHz mono waveform input, one score

@@ -21,9 +21,8 @@ import java.util.UUID
  *
  * While armed the camera records in segments rather than one endless file: a clip that
  * rolls over every couple of minutes is one that retention can delete, that a viewer can
- * scrub to, and whose loss to a crash costs minutes rather than days. Detection (M7)
- * replaces the "always, while armed" trigger with "when something happened", and nothing
- * else here changes.
+ * scrub to, and whose loss to a crash costs minutes rather than days. Whether a
+ * segment opens at all is the recording mode's decision: on a detection, or always.
  */
 class Recorder(
     private val graph: AppGraph,
@@ -49,7 +48,7 @@ class Recorder(
     @Volatile private var pendingManualClipId: String? = null
     @Volatile private var prevSegmentEndMs = 0L
 
-    /** Fired when a manual clip closes, so the requester can be told its id (Phase 4). */
+    /** Fired when a manual clip closes, so the requester can be told its id. */
     var onManualResult: ((ClipRecorder.Written) -> Unit)? = null
 
     /** Labels seen during the clip currently open, so the index says what is in it. */
@@ -62,7 +61,7 @@ class Recorder(
             val labels = labelsInClip.toList()
             labelsInClip.clear()
             // The gap since the previous segment ended: near-zero under continuous recording,
-            // and the first thing to check if the soak shows a hole in the record (GATE-C).
+            // and the first thing to check if there is a hole in the record.
             val gapMs = if (prevSegmentEndMs == 0L) 0L else written.startedAtMs - prevSegmentEndMs
             prevSegmentEndMs = written.startedAtMs + written.durationMs
             if (written.id == pendingManualClipId) {
@@ -166,7 +165,7 @@ class Recorder(
     }
 
     /**
-     * A sound event triggers a clip the same way a vision detection does (Phase 6.5), but
+     * A sound event triggers a clip the same way a vision detection does, but
      * carries no bounding box — only a label, so the viewer can tell why the clip exists.
      */
     fun onSoundEvent(category: String, nowMs: Long) {

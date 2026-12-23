@@ -5,7 +5,7 @@ import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 /**
- * Groups event timestamps into local-hour buckets for the timeline density strip (Phase 10).
+ * Groups event timestamps into local-hour buckets for the timeline density strip.
  * Bucketing is done in the viewer's zone via [java.time], not by dividing epoch millis, so a
  * day with 23 or 25 hours across a daylight-saving change still lands each event in the wall
  * clock hour it actually happened.

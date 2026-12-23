@@ -13,7 +13,7 @@ import com.homecam.app.net.Signaling
 import java.io.File
 
 /**
- * Arms the camera's pairing window and writes the invite for the GATE-SEC harness.
+ * Arms the camera's pairing window and writes the invite for the security harness in core/src/deviceTest.
  *
  * `adb shell am broadcast -n com.homecam.app/.debug.PairingArmReceiver -a com.homecam.app.debug.ARM_PAIRING`
  *

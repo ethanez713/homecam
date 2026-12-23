@@ -38,7 +38,7 @@ message RpcMessage {
   bytes payload = 5;
 }
 
-// Payload of an ERROR response. Alfred drops failures silently; we don't.
+// Payload of an ERROR response.
 message RpcError {
   enum Code {
     UNKNOWN = 0;

@@ -38,8 +38,8 @@ class RpcTimeoutException : Exception("no answer in time")
  *
  * Forward compatibility is the point of the two serving rules. An **unknown service or
  * control id is dropped silently**, so a newer viewer talking to an older camera degrades
- * instead of erroring. A **known method that fails answers with ERROR** — Alfred drops
- * those too, which makes debugging miserable, so we don't (§4.2).
+ * instead of erroring. A **known method that fails answers with ERROR**, because
+ * a failure dropped the same way would look like a slow network (§4.2).
  */
 class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
 

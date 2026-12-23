@@ -22,7 +22,7 @@ message PushToTalk { bool active = 1; }
 message ManualRecord { bool recording = 1; uint32 seconds = 2; }
 
 // Pushed to the requesting viewer when its manual clip closes, so it learns the clip id
-// without polling the list (Phase 4).
+// without polling the list.
 message ManualRecordResult { string clip_id = 1; int64 started_at_ms = 2; uint32 duration_ms = 3; }
 message Torch { bool on = 1; }
 message Orientation { uint32 degrees = 1; }
@@ -49,7 +49,7 @@ message LensPair {
   Resolution max = 3;
 }
 
-// One lens a camera can open (Phase 12). Ids are stable names, never raw camera ids.
+// One lens a camera can open. Ids are stable names, never raw camera ids.
 message LensInfo {
   // How the lens is opened: its own camera id, a zoom ratio below 1.0 on the logical back
   // camera, or a physical camera inside it.
@@ -66,13 +66,13 @@ message LensInfo {
   float zoom_max = 8;
 }
 
-// Response actions (Phase 8). The siren plays through the camera phone's own speaker and
+// Response actions. The siren plays through the camera phone's own speaker and
 // stops itself after [seconds]; the spotlight is the torch used deliberately as a light.
 message Siren { bool on = 1; uint32 seconds = 2; }
 message Spotlight { bool on = 1; }
 
 // A single still, served straight from the live capture without opening a media session —
-// reading a frame must not cost an H.264 encode (Phase 1). Dimensions are the capture
+// reading a frame must not cost an H.264 encode. Dimensions are the capture
 // format's, so a viewer can lay boxes over it without guessing.
 message Snapshot { bytes jpeg = 1; uint32 width = 2; uint32 height = 3; }
 
@@ -87,7 +87,7 @@ message SettingsSnapshot {
   bool osd = 6;
   // While auto is set the camera follows the phone. degrees is the manual quarter used otherwise.
   Rotation rotation = 7;
-  // Absent until chosen, which reads as back-wide (Phase 12).
+  // Absent until chosen, which reads as back-wide.
   LensSelection lens = 10;
   // The camera captures nothing while this is set. Off when absent.
   bool privacy_mode = 11;
@@ -107,15 +107,15 @@ message SettingsSnapshot {
   RecordingMode recording_mode = 33;
   QualityTier quality_tier = 34;
   HardwareProtection hardware_protection = 35;
-  // Set while a timed recording mode is running; the camera enforces it (Phase 11.7).
+  // Set while a timed recording mode is running; the camera enforces it.
   RecordingRevert recording_revert = 36;
   // Keyed by lens id. A lens with no entry has no zone, or no mask.
   map<string, DetectionZone> detection_zones = 37;
   map<string, PrivacyMask> privacy_masks = 38;
 }
 
-// The decibel half of sound detection (Phase 6): a loud noise above [threshold_db] fires,
-// no model required. Independent of the vision pipeline, as it is in Alfred.
+// The decibel half of sound detection: a loud noise above [threshold_db] fires,
+// no model required. Independent of the vision pipeline.
 message SoundDetection { bool enabled = 1; float threshold_db = 2; }
 
 // Which recognised sound classes are pushed to the viewer. A loud sound that matches none of
@@ -130,7 +130,7 @@ message AutoSpotlight { bool enabled = 1; }
 
 // What the camera keeps, distinct from whether it is armed (that is whether it watches).
 // DETECTION is field default 0 so a fresh install keeps clips around detections, which is
-// the sane default; CONTINUOUS is the gap-free record, OFF keeps nothing (Phase 4).
+// the sane default; CONTINUOUS is the gap-free record, OFF keeps nothing.
 enum RecordingMode {
   DETECTION = 0;
   OFF = 1;
@@ -151,7 +151,7 @@ message RecordingRevert {
   RecordingMode to = 2;
 }
 
-// Whether the camera may cap its own recording to protect the phone (Phase 11). Absent from
+// Whether the camera may cap its own recording to protect the phone. Absent from
 // a snapshot means the defaults: both rungs on, pausing at 30 %. Past CRITICAL the camera
 // caps regardless, because the risk there is the battery, not the footage.
 message HardwareProtection {
@@ -253,7 +253,7 @@ message RuntimeStatus {
   float detector_fps = 11;
   bool thermal_throttled = 12;
 
-  // Phase 11. Readings the camera protects itself with, and what it is doing about them.
+  // Readings the camera protects itself with, and what it is doing about them.
   Thermal thermal_status = 13;
   // NaN when the platform cannot say (below API 30).
   float thermal_headroom = 14;
@@ -369,7 +369,7 @@ message TimelineQuery {
 
 message ClipPin { string id = 1; bool pinned = 2; }
 
-// A density strip for the timeline (Phase 10): how many events fall in each time bucket of
+// A density strip for the timeline: how many events fall in each time bucket of
 // a range, so the viewer can show which hours had activity without downloading every event.
 message TimelineCount {
   int64 since_ms = 1;
@@ -510,7 +510,7 @@ message AlertPayload {
  * What each end supports, exchanged *after* authentication (never as part of deciding
  * trust). The dispatcher already drops unknown control ids silently, which stops a version
  * mismatch from erroring; this exists so the UI can be honest about what will actually
- * work rather than offering a control the camera cannot honour (Phase 2).
+ * work rather than offering a control the camera cannot honour.
  *
  * Presence is modelled as explicit named fields rather than a bitmask: a bitmask saves
  * bytes nobody is short of and costs readability every time it is debugged.
@@ -520,7 +520,7 @@ message Capabilities {
   uint32 protocol_version = 1;
   // Camera can turn on a flash unit.
   bool torch = 2;
-  // Response actions (Phase 8); false until the hardware/logic exists.
+  // Response actions.
   bool siren = 3;
   bool spotlight = 4;
   // Both a front and a back lens are present.
@@ -529,18 +529,18 @@ message Capabilities {
   bool audio_in = 6;
   // Camera can play the viewer's audio, so push-to-talk has somewhere to land.
   bool audio_out = 7;
-  // Decibel / sound-event triggers (Phase 6); false until then.
+  // Decibel and sound-event triggers.
   bool sound_detection = 8;
   // Camera can record with nobody watching.
   bool continuous_recording = 9;
   EncoderTier hardware_encoder_tier = 10;
   // The resolutions the camera can actually produce, best first.
   repeated Resolution resolutions = 11;
-  // Phase 11: the camera watches its own heat, battery and storage and caps recording.
+  // The camera watches its own heat, battery and storage and caps recording.
   bool hardware_protection = 12;
   // The platform reports a thermal status (API 29+); otherwise only battery temperature.
   bool thermal_status_supported = 13;
-  // Phase 12: every lens that opens. multi_lens is true exactly when this has more than one.
+  // Every lens that opens. multi_lens is true exactly when this has more than one.
   repeated LensInfo lenses = 14;
   // Lens pairs a trial has shown can capture at once, with the largest size that held.
   repeated LensPair concurrent_lenses = 15;

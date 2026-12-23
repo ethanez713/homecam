@@ -9,7 +9,7 @@ import org.junit.Test
 import java.util.Base64
 
 /**
- * Phase 1.5: a detection alert carries a thumbnail, and the sealed, Base64'd body has to
+ * A detection alert carries a thumbnail, and the sealed, Base64'd body has to
  * fit the push provider. This pins the budget so a change to the crypto envelope or the
  * thumbnail ceiling that would overflow it fails here rather than at delivery time.
  */

@@ -1,7 +1,7 @@
 package com.homecam.core.crypto
 
 /**
- * Size ceilings for a sealed detection alert (Phase 1.5).
+ * Size ceilings for a sealed detection alert.
  *
  * A detection alert carries a thumbnail, and the whole thing is sealed and then Base64'd
  * into a push-provider message body. ntfy — the reference provider — accepts a body of a

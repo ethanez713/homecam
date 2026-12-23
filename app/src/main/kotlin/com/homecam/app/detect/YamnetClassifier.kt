@@ -12,7 +12,7 @@ import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 
 /**
- * YAMNet through the LiteRT interpreter (Phase 6.3), mirroring [ObjectDetector]: shapes are
+ * YAMNet through the LiteRT interpreter, mirroring [ObjectDetector]: shapes are
  * read from the model at load time rather than hardcoded, so a model swapped underneath us
  * fails to load instead of producing confident nonsense.
  *

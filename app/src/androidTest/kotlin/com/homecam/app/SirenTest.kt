@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /**
- * Phase 8.1: the siren plays, stops itself at the timeout without further input, and a
+ * The siren plays, stops itself at the timeout without further input, and a
  * second start while running does not stack. The volume tests raise STREAM_ALARM to its
  * maximum and put the previous level back. Do not run this class on a phone in use — the
  * siren is loud.
