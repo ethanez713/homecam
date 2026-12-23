@@ -22,13 +22,10 @@ import com.homecam.core.diagnostics.AlertKind
 import com.homecam.core.diagnostics.DiagnosticsLines
 import com.homecam.core.health.HealthAlertLabels
 import com.homecam.proto.AlertPayload
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * Holds the viewer's connection to its alert topic and decrypts what arrives.
@@ -61,45 +58,36 @@ class AlertSubscriber : LifecycleService() {
     }
 
     private suspend fun listen() {
-        val endpoint = endpointOf(this).trimEnd('/')
-        val topic = keys.topic(this)
+        val stream = AlertStream("${endpointOf(this).trimEnd('/')}/${keys.topic(this)}", onLine = ::handle)
         var backoffMs = MIN_BACKOFF_MS
-
-        var reconnecting = false
         while (true) {
-            if (reconnecting) graph.viewerDiagnostics.reconnect(backoffMs)
-            reconnecting = true
-            val clean = runCatching { stream(endpoint, topic) }
-                .onFailure { Log.i(TAG, "alert stream dropped", it) }
-                .isSuccess
-            // A stream that ends cleanly is a server-side idle timeout and should be
-            // reconnected immediately; a failure is a network problem and should not be
-            // retried in a tight loop.
-            backoffMs = if (clean) MIN_BACKOFF_MS else (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
-            if (!clean) graph.viewerDiagnostics.streamDrop(backoffMs)
-            delay(backoffMs)
-        }
-    }
-
-    private suspend fun stream(endpoint: String, topic: String) = withContext(Dispatchers.IO) {
-        val connection = (URL("$endpoint/$topic/json").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = false
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-        }
-        try {
-            connection.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line -> if (line.isNotBlank()) handle(line) }
+            try {
+                stream.read(onConnected = { backoffMs = MIN_BACKOFF_MS })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.i(TAG, "alert stream dropped", e)
+                graph.viewerDiagnostics.streamDrop(backoffMs)
+                delay(backoffMs)
+                graph.viewerDiagnostics.reconnect(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+                continue
             }
-        } finally {
-            connection.disconnect()
+            // The server closed an idle stream, which is routine and needs no backing off.
+            delay(MIN_BACKOFF_MS)
+            graph.viewerDiagnostics.reconnect(MIN_BACKOFF_MS)
         }
     }
 
-    private fun handle(line: String) {
-        val message = runCatching { JSONObject(line) }.getOrNull() ?: return
-        if (message.optString("event") != "message") return
+    /** Returns the id of the message the line carried, or null when it carried none. */
+    private fun handle(line: String): String? {
+        val message = runCatching { JSONObject(line) }.getOrNull() ?: return null
+        if (message.optString("event") != "message") return null
+        surface(message)
+        return message.optString("id")
+    }
+
+    private fun surface(message: JSONObject) {
         val body = message.optString("message").takeIf { it.isNotBlank() } ?: return
 
         val repeat = seenBefore(message.optString("id"), body)
@@ -131,9 +119,9 @@ class AlertSubscriber : LifecycleService() {
     }
 
     /**
-     * Each alert was logged twice. A message that arrives twice with the same id is a stream
-     * replay; the same sealed body under a new id is the publisher's POST having been retried.
-     * Both are shown once, and the line says which it was, so the next occurrence names its cause.
+     * An alert can arrive twice. With the same id it is a stream replay; the same sealed body
+     * under a new id is the publisher's POST having been retried. Both are shown once, and the
+     * log says which it was.
      */
     private fun seenBefore(id: String, body: String): Boolean {
         val now = System.currentTimeMillis()
@@ -254,8 +242,6 @@ class AlertSubscriber : LifecycleService() {
         private const val URGENT_CHANNEL = "homecam.alerts.urgent"
         private const val STATUS_CHANNEL = "homecam.alerts.status"
         private const val NOTIFICATION_ID = 2
-        private const val CONNECT_TIMEOUT_MS = 15_000
-        private const val READ_TIMEOUT_MS = 0
         private const val MIN_BACKOFF_MS = 2_000L
         private const val MAX_BACKOFF_MS = 120_000L
         private const val DUPLICATE_WINDOW_MS = 60_000L
