@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.homecam.app.AppGraph
+import com.homecam.app.BootReceiver
 import com.homecam.app.MainActivity
 import com.homecam.app.R
 import com.homecam.core.crypto.AlertCrypto
@@ -49,6 +50,7 @@ class AlertSubscriber : LifecycleService() {
         keys = AlertKeys(this)
         createChannels()
         startForeground(NOTIFICATION_ID, statusNotification())
+        BootReceiver.clearWarning(this)
         lifecycleScope.launch { listen() }
     }
 

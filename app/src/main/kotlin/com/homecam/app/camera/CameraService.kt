@@ -162,7 +162,14 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         graph.diagnostics.start(startReason, sirenInterrupted = sirenInterrupted)
         startReason = "restart"
         createChannel()
-        startForegroundWithNotification(idleNotification())
+        BootReceiver.clearWarning(this)
+        // Android refuses this when it restarts the service with nothing on screen. The
+        // camera gives no frames then either, and tapping the notification mends both.
+        runCatching { startForegroundWithNotification(idleNotification()) }.onFailure {
+            Log.w(TAG, "could not enter the foreground", it)
+            graph.diagnostics.error("foreground", it.message)
+            showCameraPausedNotification()
+        }
 
         binder = CameraBinder(this, this).also { it.onConcurrentBindFailed = ::onConcurrentBindFailed }
         clips = ClipStore(this, graph.database.clips())

@@ -74,6 +74,10 @@ class BootReceiver : BroadcastReceiver() {
         private const val CHANNEL = "homecam.stopped"
         private const val NOTIFICATION_ID = 3
 
+        /** The warning cannot be swiped away, so whatever it says is not running clears it by starting. */
+        internal fun clearWarning(context: Context) =
+            context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+
         internal fun warnStopped(context: Context, whatStopped: String) {
             val manager = context.getSystemService(NotificationManager::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
