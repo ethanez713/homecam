@@ -28,8 +28,8 @@ class JvmIdentitySigner(private val keyPair: KeyPair) : IdentitySigner {
     companion object {
         fun generate(random: SecureRandom = SecureRandom()): JvmIdentitySigner =
             JvmIdentitySigner(
-                KeyPairGenerator.getInstance(IdentityKey.KEY_ALGORITHM).apply {
-                    initialize(ECGenParameterSpec(IdentityKey.CURVE), random)
+                KeyPairGenerator.getInstance(P256.KEY_ALGORITHM).apply {
+                    initialize(ECGenParameterSpec(P256.CURVE), random)
                 }.generateKeyPair()
             )
     }

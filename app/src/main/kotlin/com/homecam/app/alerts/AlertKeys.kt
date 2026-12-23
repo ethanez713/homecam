@@ -6,7 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
 import com.homecam.core.crypto.AlertCrypto
-import com.homecam.core.crypto.IdentityKey
+import com.homecam.core.crypto.P256
 import java.io.File
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -63,7 +63,7 @@ class AlertKeys(context: Context) {
             )
             generator.initialize(
                 KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_AGREE_KEY)
-                    .setAlgorithmParameterSpec(ECGenParameterSpec(IdentityKey.CURVE))
+                    .setAlgorithmParameterSpec(ECGenParameterSpec(P256.CURVE))
                     .build()
             )
             val pair = generator.generateKeyPair()
@@ -75,7 +75,7 @@ class AlertKeys(context: Context) {
     }
 
     private fun fromFile(): Pair<PrivateKey, ByteArray> {
-        val factory = KeyFactory.getInstance(IdentityKey.KEY_ALGORITHM)
+        val factory = KeyFactory.getInstance(P256.KEY_ALGORITHM)
         if (softwareKeyFile.exists()) {
             runCatching {
                 val key = factory.generatePrivate(PKCS8EncodedKeySpec(softwareKeyFile.readBytes()))

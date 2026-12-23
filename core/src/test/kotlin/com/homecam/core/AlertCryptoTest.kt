@@ -1,6 +1,7 @@
 package com.homecam.core
 
 import com.homecam.core.crypto.AlertCrypto
+import com.homecam.core.crypto.P256
 import com.homecam.proto.AlertPayload
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -111,10 +112,10 @@ class AlertCryptoTest {
     @Test
     fun `a genuine key is on the curve and a nudged y coordinate is not`() {
         val key = viewer.public as java.security.interfaces.ECPublicKey
-        assertTrue(AlertCrypto.onCurve(key.w.affineX, key.w.affineY, key.params))
-        assertFalse(AlertCrypto.onCurve(key.w.affineX, key.w.affineY + java.math.BigInteger.ONE, key.params))
-        assertFalse(AlertCrypto.onCurve(java.math.BigInteger.ZERO, java.math.BigInteger.ZERO, key.params))
-        assertFalse(AlertCrypto.onCurve(key.params.curve.field.fieldSize.toBigInteger(), key.w.affineY, key.params))
+        assertTrue(P256.onCurve(key.w.affineX, key.w.affineY, key.params))
+        assertFalse(P256.onCurve(key.w.affineX, key.w.affineY + java.math.BigInteger.ONE, key.params))
+        assertFalse(P256.onCurve(java.math.BigInteger.ZERO, java.math.BigInteger.ZERO, key.params))
+        assertFalse(P256.onCurve(key.params.curve.field.fieldSize.toBigInteger(), key.w.affineY, key.params))
     }
 
     @Test
@@ -137,6 +138,6 @@ class AlertCryptoTest {
     fun `a key on another curve is refused`() {
         val other = java.security.KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp384r1")) }
             .generateKeyPair().public.encoded
-        org.junit.Assert.assertThrows(java.security.GeneralSecurityException::class.java) { AlertCrypto.publicKeyFrom(other) }
+        org.junit.Assert.assertThrows(java.security.GeneralSecurityException::class.java) { P256.publicKeyFrom(other) }
     }
 }

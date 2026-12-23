@@ -115,6 +115,20 @@ class HandshakeTest {
     }
 
     @Test
+    fun `an identity key on another curve is refused`() {
+        val p384 = java.security.KeyPairGenerator.getInstance("EC")
+            .apply { initialize(java.security.spec.ECGenParameterSpec("secp384r1")) }
+            .generateKeyPair().public.encoded
+        val client = ViewerHandshake(viewer, camera.identity, servedCertHash, "Pocket phone")
+        val hello = client.hello().toBuilder()
+            .setViewerPublicKey(com.google.protobuf.ByteString.copyFrom(p384)).build()
+        assertEquals(
+            Bye.Reason.AUTH_FAILED,
+            (cameraSide().onHello(hello) as CameraHandshake.Outcome.Rejected).reason,
+        )
+    }
+
+    @Test
     fun `an unpaired key is refused before any application data`() {
         val stranger = JvmIdentitySigner.generate()
         val client = ViewerHandshake(stranger, camera.identity, servedCertHash, "Stranger")

@@ -7,6 +7,7 @@ import android.security.keystore.KeyInfo
 import android.util.Log
 import com.homecam.core.crypto.IdentityKey
 import com.homecam.core.crypto.IdentitySigner
+import com.homecam.core.crypto.P256
 import java.math.BigInteger
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -96,7 +97,7 @@ class DeviceIdentity private constructor(
                 ALIAS,
                 KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
             )
-                .setAlgorithmParameterSpec(ECGenParameterSpec(IdentityKey.CURVE))
+                .setAlgorithmParameterSpec(ECGenParameterSpec(P256.CURVE))
                 // NONE because Conscrypt signs the TLS handshake as a pre-hashed digest
                 // through the key handle; without it every connection to the camera fails.
                 .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256)

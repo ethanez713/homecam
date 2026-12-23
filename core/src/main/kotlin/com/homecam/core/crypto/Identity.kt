@@ -1,11 +1,9 @@
 package com.homecam.core.crypto
 
 import java.security.GeneralSecurityException
-import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
 
 /**
  * A peer's public identity, as the X.509 SubjectPublicKeyInfo bytes that travel on the
@@ -25,8 +23,7 @@ class IdentityKey(spki: ByteArray) {
     /** The `7K2P-QM4X-9DFA` form shown in the roster and the audit log. */
     val shortFingerprint: String = CrockfordBase32.groups(digest, chars = 12, groupSize = 4)
 
-    fun toPublicKey(): PublicKey =
-        KeyFactory.getInstance(KEY_ALGORITHM).generatePublic(X509EncodedKeySpec(bytes))
+    fun toPublicKey(): PublicKey = P256.publicKeyFrom(bytes)
 
     fun verify(data: ByteArray, signature: ByteArray): Boolean = try {
         Signature.getInstance(SIGNATURE_ALGORITHM).run {
@@ -52,8 +49,6 @@ class IdentityKey(spki: ByteArray) {
             null
         }
 
-        const val KEY_ALGORITHM = "EC"
-        const val CURVE = "secp256r1"
         const val SIGNATURE_ALGORITHM = "SHA256withECDSA"
     }
 }
