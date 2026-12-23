@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.homecam.app.ui.disarmedMeaning
 import com.homecam.app.ui.HardwareProtectionControl
 import com.homecam.app.ui.RecordingModeControl
 import com.homecam.app.ui.kit.Badge
@@ -104,7 +105,7 @@ fun CameraSettingsScreen(
         PaperCard(padding = 0.dp) {
             SwitchRow(
                 "Armed", settings.armed, onArmed,
-                meta = if (settings.armed) "Detecting, recording events and alerting" else "Not detecting. Nothing is recorded or alerted",
+                meta = if (settings.armed) "Detecting, recording events and alerting" else disarmedMeaning(settings.recordingMode),
             )
             Rule()
             SwitchRow("Push alerts to this phone", alertsEnabled, onAlerts, meta = "Encrypted to this phone; the push service sees only ciphertext")

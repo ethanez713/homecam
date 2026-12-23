@@ -50,3 +50,8 @@ private fun describe(mode: RecordingMode): String = when (mode) {
     RecordingMode.CONTINUOUS -> "Records without gaps, in two-minute segments."
     else -> "Keeps a clip around each thing it detects."
 }
+
+/** What being disarmed amounts to: continuous recording goes on whether or not anything is being detected. */
+fun disarmedMeaning(mode: RecordingMode): String =
+    if (mode == RecordingMode.CONTINUOUS) "Not detecting or alerting. Still recording continuously"
+    else "Not detecting. Nothing is recorded or alerted"

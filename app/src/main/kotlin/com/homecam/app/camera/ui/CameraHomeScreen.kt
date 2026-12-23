@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.homecam.app.R
+import com.homecam.app.ui.disarmedMeaning
 import com.homecam.app.ui.HardwareProtectionControl
 import com.homecam.app.ui.RecordingModeControl
 import com.homecam.app.ui.kit.Badge
@@ -120,7 +121,7 @@ fun CameraHomeScreen(
             PaperCard(padding = 0.dp) {
                 SwitchRow(
                     if (armed) "Armed" else "Disarmed", armed, onArmedChange,
-                    meta = if (armed) "Detecting, recording events and alerting" else "Not detecting. Nothing is recorded or alerted",
+                    meta = if (armed) "Detecting, recording events and alerting" else disarmedMeaning(recordingMode),
                 )
                 Rule()
                 SwitchRow(
