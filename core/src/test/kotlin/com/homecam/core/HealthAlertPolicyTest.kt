@@ -105,4 +105,18 @@ class HealthAlertPolicyTest {
         assertNull(HealthAlertLabels.describe("person"))
         assertNull(HealthAlertLabels.describe("health:paused:sunspots"))
     }
+
+    @Test
+    fun `storage going from capped to critical is announced at once, and only once`() {
+        val policy = HealthAlertPolicy()
+        val capped = state(storage = Level.PAUSE, cap = Cap.NO_CONTINUOUS, reason = Axis.STORAGE)
+        val stopped = state(storage = Level.CRITICAL, cap = Cap.NO_RECORDING, reason = Axis.STORAGE)
+        policy.onChange(ok, capped, 0)
+        assertEquals(
+            listOf(HealthAlertLabels.STORAGE_CRITICAL),
+            policy.onChange(capped, stopped, 5 * minute).map { it.label },
+        )
+        policy.onChange(stopped, capped, 16 * minute)
+        assertEquals(emptyList<String>(), policy.onChange(capped, stopped, 18 * minute).map { it.label })
+    }
 }

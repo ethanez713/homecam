@@ -29,12 +29,15 @@ object HealthAlertLabels {
 /**
  * Decides which cap changes are worth a push. Only a cap change or a storage CRITICAL entry
  * speaks, never a WARN, and a pause that was announced less than [MIN_GAP_MS] ago on the same
- * axis stays quiet: a burst of alerts is how people learn to ignore them. A resume is only
+ * axis stays quiet: a burst of alerts is how people learn to ignore them. Storage turning
+ * critical is the exception, because recording was only capped and has since stopped. A resume is only
  * announced when its pause was, so nobody is told about the end of something they never heard
  * begin.
  */
 class HealthAlertPolicy {
-    private val lastPauseAlertMs = mutableMapOf<Axis, Long>()
+    private class Announced(val label: String, val atMs: Long)
+
+    private val lastPause = mutableMapOf<Axis, Announced>()
     private var announcedAxis: Axis? = null
 
     fun onChange(previous: HealthState, current: HealthState, nowMs: Long): List<HealthAlert> {
@@ -60,9 +63,10 @@ class HealthAlertPolicy {
     }
 
     private fun announce(axis: Axis, label: String, nowMs: Long): HealthAlert? {
-        val last = lastPauseAlertMs[axis]
-        if (last != null && nowMs - last < MIN_GAP_MS) return null
-        lastPauseAlertMs[axis] = nowMs
+        val last = lastPause[axis]
+        val worse = label == HealthAlertLabels.STORAGE_CRITICAL && last?.label != label
+        if (last != null && nowMs - last.atMs < MIN_GAP_MS && !worse) return null
+        lastPause[axis] = Announced(label, nowMs)
         announcedAxis = axis
         return HealthAlert(label, axis)
     }
