@@ -1,14 +1,17 @@
 package com.homecam.app.data
 
+import android.util.Log
 import com.google.protobuf.ByteString
 import com.homecam.core.audit.AuditChain
 import com.homecam.core.crypto.Canonical
+import com.homecam.core.storage.PrivateFile
 import com.homecam.proto.AuditEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.nio.ByteBuffer
 
 /**
  * The append-only access log (§2.7). Every write goes through [mutex]: two concurrent
@@ -27,11 +30,12 @@ class AuditLog(
      * Null disables the marker, which is only right in tests that construct a log with no
      * storage of their own.
      */
-    private val headFile: File? = null,
+    headFile: File? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
     private val mutex = Mutex()
+    private val marker = headFile?.let(::PrivateFile)
 
     suspend fun record(
         kind: AuditEvent.Kind,
@@ -40,12 +44,11 @@ class AuditLog(
         sourceIp: String = "",
         detail: String = "",
     ): AuditEvent = mutex.withLock {
-        val tail = dao.last()
-        val previous = tail?.chainHash ?: AuditChain.GENESIS
+        val tail = appendAfter()
         val linked = AuditChain.link(
-            previous,
+            tail.chainHash,
             AuditEvent.newBuilder()
-                .setSeq((tail?.seq ?: -1L) + 1)
+                .setSeq(tail.seq + 1)
                 .setAtMs(clock())
                 .setKind(kind)
                 .setViewerFingerprint(viewerFingerprint)
@@ -55,8 +58,19 @@ class AuditLog(
                 .build(),
         )
         dao.insert(linked.toEntity())
-        writeHead(linked.seq, linked.chainHash.toByteArray())
+        writeHead(Head(linked.seq, linked.chainHash.toByteArray()))
         linked
+    }
+
+    /**
+     * The last stored row, unless the marker remembers a later or a different one. A new entry
+     * then follows what the marker remembers, which leaves a break in the chain for good
+     * instead of closing over the rows that are missing.
+     */
+    private suspend fun appendAfter(): Head {
+        val stored = dao.last()?.let { Head(it.seq, it.chainHash) } ?: Head(-1, AuditChain.GENESIS)
+        val remembered = readHead() ?: return stored
+        return if (remembered.seq >= stored.seq) remembered else stored
     }
 
     fun observeRecent(limit: Int = 200): Flow<List<AuditEvent>> =
@@ -70,39 +84,34 @@ class AuditLog(
 
     /** Reads the whole log and re-derives every hash. Surfaced in the log UI (§2.7). */
     suspend fun verify(): AuditChain.Verification {
-        val rows = dao.all()
-        val head = readHead()
+        val (rows, head) = mutex.withLock { dao.all() to readHead() }
         if (head != null) {
             val last = rows.lastOrNull()
-            if (last == null || last.seq < head.first) {
+            if (last == null || last.seq < head.seq) {
                 return AuditChain.Verification(false, (last?.seq ?: -1L) + 1)
             }
-            if (last.seq == head.first && !last.chainHash.contentEquals(head.second)) {
+            if (last.seq == head.seq && !last.chainHash.contentEquals(head.chainHash)) {
                 return AuditChain.Verification(false, last.seq)
             }
         }
         return AuditChain.verify(rows.map { it.toProto() })
     }
 
-    private fun writeHead(seq: Long, chainHash: ByteArray) {
-        val file = headFile ?: return
-        runCatching {
-            file.parentFile?.mkdirs()
-            file.writeBytes(Canonical.long(seq) + chainHash)
-            file.setReadable(false, false)
-            file.setReadable(true, true)
-        }
+    private fun writeHead(head: Head) {
+        runCatching { marker?.write(Canonical.long(head.seq) + head.chainHash) }
+            .onFailure { Log.w(TAG, "could not write the tail marker", it) }
     }
 
-    private fun readHead(): Pair<Long, ByteArray>? {
-        val file = headFile?.takeIf { it.exists() } ?: return null
-        return runCatching {
-            val bytes = file.readBytes()
-            require(bytes.size == 8 + 32)
-            var seq = 0L
-            for (i in 0 until 8) seq = (seq shl 8) or (bytes[i].toLong() and 0xFF)
-            seq to bytes.copyOfRange(8, bytes.size)
-        }.getOrNull()
+    private fun readHead(): Head? {
+        val bytes = marker?.readOrNull()?.takeIf { it.size == Long.SIZE_BYTES + HASH_BYTES } ?: return null
+        return Head(ByteBuffer.wrap(bytes).long, bytes.copyOfRange(Long.SIZE_BYTES, bytes.size))
+    }
+
+    private class Head(val seq: Long, val chainHash: ByteArray)
+
+    private companion object {
+        const val TAG = "AuditLog"
+        const val HASH_BYTES = 32
     }
 }
 
