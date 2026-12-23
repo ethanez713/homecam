@@ -82,7 +82,6 @@ class CapabilityTruthfulnessTest {
     @Test
     fun featuresThisBuildLacksAreReportedFalse() {
         val capabilities = CapabilityProvider.capabilities(context)
-        assertFalse(capabilities.soundDetection)
         assertFalse(capabilities.audioOut)
     }
 }

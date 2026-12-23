@@ -532,7 +532,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                             }
                         },
                         torchAvailable = (gates?.torch ?: true) && (lensInfo?.torch ?: true),
-                        pushToTalkAvailable = gates?.pushToTalk ?: true,
+                        pushToTalkAvailable = gates?.pushToTalk ?: false,
                         sirenAvailable = gates?.siren ?: false,
                         sirenOn = siren,
                         onSiren = { on ->

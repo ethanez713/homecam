@@ -48,7 +48,7 @@ object CapabilityProvider {
             .addAllConcurrentLenses(ConcurrentPairs.read(context))
             .setAudioIn(pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE))
             .setAudioOut(false)
-            .setSoundDetection(false)
+            .setSoundDetection(pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE))
             .setContinuousRecording(true)
             .setHardwareEncoderTier(encoderTier())
             .addAllResolutions(resolutions)

@@ -17,7 +17,7 @@ Sample data from the debug build's screen gallery (`GalleryActivity`), captured 
     <td width="33%"><img src="docs/screenshots/access-log.png" alt="Access log"></td>
   </tr>
   <tr>
-    <td valign="top"><b>Live view.</b> WebRTC video from the camera phone, with lens, zoom, torch, talk and siren controls and the camera's battery, heat and storage.</td>
+    <td valign="top"><b>Live view.</b> WebRTC video from the camera phone, with lens, zoom, torch and siren controls and the camera's battery, heat and storage.</td>
     <td valign="top"><b>Clips.</b> Recordings on a timeline, tagged by on-device detection (person, pet, sound, vehicle) and kept for a fixed number of days.</td>
     <td valign="top"><b>Access log.</b> Every session, settings change and refused connection goes into an append-only hash chain, and the header reports whether the chain verifies.</td>
   </tr>
@@ -35,14 +35,13 @@ Sample data from the debug build's screen gallery (`GalleryActivity`), captured 
 
 ## What it does
 
-- **Live view** over WebRTC, with lens and zoom control, torch, two-way talk and a siren.
+- **Live view** over WebRTC, with lens and zoom control, torch and a siren.
 - **Recording** continuously or on detection. Clips are tagged on the device (person,
   pet, vehicle, sound) and kept for a number of days you choose.
 - **Alerts** as encrypted pushes: the push service sees ciphertext, never a thumbnail.
 - **Access you can check.** Pairing pins each viewer's key, the camera shows who is
   watching right now, and every session lands in a tamper-evident log.
 - **Away from home** through Tailscale, with the same pinned keys as on the LAN.
-- **A privacy mask** applied before anything is streamed or recorded.
 
 ## Using it
 
