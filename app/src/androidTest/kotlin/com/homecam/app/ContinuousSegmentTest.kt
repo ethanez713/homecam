@@ -81,7 +81,7 @@ class ContinuousSegmentTest {
     @Test
     fun theOrphanSweepLeavesTheClipBeingWrittenAlone() = runTest {
         val database = Room.inMemoryDatabaseBuilder(context, HomecamDatabase::class.java).build()
-        val store = ClipStore(context, database.clips())
+        val store = ClipStore(context, database.clips(), dir)
         val open = File(store.directory, "test-open-segment.mp4").apply { writeBytes(ByteArray(16)) }
         val abandoned = File(store.directory, "test-abandoned.mp4").apply {
             writeBytes(ByteArray(16))

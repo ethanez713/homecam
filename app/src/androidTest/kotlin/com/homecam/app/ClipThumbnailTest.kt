@@ -21,7 +21,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
- * Phase 1.4: a clip's thumbnail is stored beside it, served by the THUMBNAIL handler, and
+ * A clip's thumbnail is stored beside it, served by the THUMBNAIL handler, and
  * pruned exactly when the clip is — never orphan-collected out from under a live clip. The
  * frame extraction itself is Android glue exercised by recording on a device; what regresses
  * quietly is the delete/retention bookkeeping, which is what these pin.
@@ -31,19 +31,20 @@ class ClipThumbnailTest {
 
     private lateinit var database: HomecamDatabase
     private lateinit var store: ClipStore
-    private val created = mutableListOf<File>()
+    private lateinit var dir: File
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Before
     fun setUp() {
         database = Room.inMemoryDatabaseBuilder(context, HomecamDatabase::class.java).build()
-        store = ClipStore(context, database.clips())
+        dir = File(context.cacheDir, "clip-thumbnails").apply { deleteRecursively() }
+        store = ClipStore(context, database.clips(), dir)
     }
 
     @After
     fun tearDown() {
-        created.forEach { it.delete() }
+        dir.deleteRecursively()
         database.close()
     }
 
@@ -55,9 +56,7 @@ class ClipThumbnailTest {
 
     private suspend fun seedClip(id: String): ClipEntity {
         val file = File(store.directory, "$id.mp4").apply { writeBytes(ByteArray(16)) }
-        val thumb = store.thumbnailFile(file).apply { writeBytes(jpegBytes()) }
-        created += file
-        created += thumb
+        store.thumbnailFile(file).apply { writeBytes(jpegBytes()) }
         val entity = ClipEntity(
             id = id,
             path = file.absolutePath,
@@ -98,8 +97,10 @@ class ClipThumbnailTest {
     @Test
     fun pruneKeepsThumbnailsAndRemovesStrays() = runTest {
         val clip = seedClip("clip-c")
-        val stray = File(store.directory, "stray.tmp").apply { writeBytes(ByteArray(8)) }
-        created += stray
+        val stray = File(store.directory, "stray.tmp").apply {
+            writeBytes(ByteArray(8))
+            setLastModified(System.currentTimeMillis() - 60 * 60_000L)
+        }
 
         store.prune(RetentionPolicy.getDefaultInstance())
 
