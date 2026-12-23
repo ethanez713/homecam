@@ -409,4 +409,13 @@ class HealthPolicyTest {
         assertFalse(HealthState.INITIAL.copy(cap = Cap.NO_RECORDING, capReason = Axis.BATTERY).secondaryAllowed)
         assertTrue(HealthState.INITIAL.copy(thermal = AxisState(Level.WARN, 0)).secondaryAllowed)
     }
+
+    @Test
+    fun `a storage pause ends once the floor is held, even with a warning left`() {
+        val policy = HealthPolicy()
+        policy.update(sample(0, floorHeld = false, pinnedNearCeiling = true))
+        policy.update(sample(1_000, pinnedNearCeiling = true))
+        val after = policy.update(sample(1_000 + HealthThresholds.RELEASE_DWELL_MS, pinnedNearCeiling = true))
+        assertEquals(Level.WARN to Cap.NONE, after.storage.level to after.cap)
+    }
 }

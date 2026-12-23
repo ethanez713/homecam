@@ -177,18 +177,18 @@ class HealthPolicy(var config: HealthConfig = HealthConfig()) {
         val since = releasingSince.getOrPut(axis) { nowMs }
         if (nowMs - since < HealthThresholds.RELEASE_DWELL_MS) return current
         releasingSince.remove(axis)
-        val landed = if (axis == Axis.THERMAL || raw == Level.OK) raw else Level.PAUSE
+        val landed = if (axis != Axis.BATTERY || raw == Level.OK) raw else Level.PAUSE
         return AxisState(landed, nowMs)
     }
 
     /**
-     * Heat can step down through throttle. Battery and storage still drop straight
-     * through a warning: only clear or, from critical, the pause rung counts.
+     * Heat and storage step down to whatever the reading says. A storage warning is about
+     * pinned clips or days left, so it must not keep a pause that was about the floor.
+     * Battery drops straight through a warning: only clear counts.
      */
     private fun canRelease(axis: Axis, current: Level, raw: Level): Boolean = when {
         current == Level.OK -> false
-        axis == Axis.THERMAL -> raw < current
-        current == Level.CRITICAL -> raw < Level.CRITICAL
+        axis != Axis.BATTERY -> raw < current
         else -> raw == Level.OK
     }
 
