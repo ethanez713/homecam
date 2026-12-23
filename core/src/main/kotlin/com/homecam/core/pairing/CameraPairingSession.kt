@@ -22,8 +22,8 @@ class CameraPairingSession(
     val token: ByteArray = ByteArray(TOKEN_BYTES).also(random::nextBytes)
     val expiresAtMs: Long = startedAtMs + ttlMs
 
-    private var consumed = false
-    private var cancelled = false
+    @Volatile private var consumed = false
+    @Volatile private var cancelled = false
 
     enum class State { ACTIVE, EXPIRED, CONSUMED, CANCELLED }
 
@@ -38,7 +38,8 @@ class CameraPairingSession(
 
     fun cancel() { cancelled = true }
 
-    /** Burns the window. One success ends pairing mode (§2.3). */
+    /** Burns the window. One success ends pairing mode (§2.3), so two connections cannot both spend it. */
+    @Synchronized
     fun consume(nowMs: Long): Boolean {
         if (state(nowMs) != State.ACTIVE) return false
         consumed = true

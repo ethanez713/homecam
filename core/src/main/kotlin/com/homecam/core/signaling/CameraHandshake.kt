@@ -41,8 +41,7 @@ class CameraHandshake(
 
     private var viewer: IdentityKey? = null
     private var transcript: Transcript? = null
-    private var pairingAttempt = false
-    private var cameraNonce: ByteArray = ByteArray(0)
+    private var pairing: CameraPairingSession? = null
 
     fun onHello(hello: Hello): Outcome {
         if (hello.protocolVersion != PROTOCOL_VERSION) return reject(Bye.Reason.INCOMPATIBLE)
@@ -51,30 +50,28 @@ class CameraHandshake(
         val peer = IdentityKey.parse(hello.viewerPublicKey.toByteArray())
             ?: return reject(Bye.Reason.AUTH_FAILED)
 
-        pairingAttempt = hello.pairing
-        val pairing = activePairing()
-        if (pairingAttempt) {
-            if (pairing == null || pairing.state(nowMs()) != CameraPairingSession.State.ACTIVE) {
-                return reject(Bye.Reason.PAIRING_EXPIRED)
-            }
-        } else if (!isAllowed(peer)) {
-            return reject(Bye.Reason.ACCESS_DENIED)
+        val window = if (hello.pairing) {
+            activePairing()?.takeIf { it.state(nowMs()) == CameraPairingSession.State.ACTIVE }
+                ?: return reject(Bye.Reason.PAIRING_EXPIRED)
+        } else {
+            if (!isAllowed(peer)) return reject(Bye.Reason.ACCESS_DENIED)
+            null
         }
 
-        cameraNonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
+        val cameraNonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         // A pairing handshake binds the one-time token into the signed transcript, so a
         // relay that did not scan the QR cannot produce a matching signature.
-        val token = if (pairingAttempt) pairing!!.token else ByteArray(0)
         val built = Transcript.of(
             camera = signer.identity,
             viewer = peer,
             cameraNonce = cameraNonce,
             viewerNonce = hello.viewerNonce.toByteArray(),
             servedCertificateHash = servedCertificateHash,
-            pairingToken = token,
+            pairingToken = window?.token ?: ByteArray(0),
         )
         viewer = peer
         transcript = built
+        pairing = window
 
         return Outcome.Challenged(
             Challenge.newBuilder()
@@ -93,9 +90,11 @@ class CameraHandshake(
             return reject(Bye.Reason.AUTH_FAILED)
         }
 
-        if (pairingAttempt) {
-            val pairing = activePairing() ?: return reject(Bye.Reason.PAIRING_EXPIRED)
-            if (!pairing.consume(nowMs())) return reject(Bye.Reason.PAIRING_EXPIRED)
+        val window = pairing
+        if (window != null) {
+            // The signature covers the token of the window this handshake began on, so it may
+            // not spend a window armed since.
+            if (window !== activePairing() || !window.consume(nowMs())) return reject(Bye.Reason.PAIRING_EXPIRED)
         } else if (!isAllowed(peer)) {
             return reject(Bye.Reason.ACCESS_DENIED)
         }
@@ -105,7 +104,7 @@ class CameraHandshake(
             viewer = peer,
             label = auth.deviceLabel,
             verificationPhrase = phrase,
-            pairedNow = pairingAttempt,
+            pairedNow = window != null,
             result = AuthResult.newBuilder().setOk(true).setVerificationPhrase(phrase).build(),
         )
     }

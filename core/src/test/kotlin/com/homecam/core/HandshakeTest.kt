@@ -99,6 +99,22 @@ class HandshakeTest {
     }
 
     @Test
+    fun `a handshake begun on one pairing window cannot finish on the next`() {
+        val client = ViewerHandshake(
+            viewer, camera.identity, servedCertHash, "Pocket phone", openPairingWindow().token,
+        )
+        val server = cameraSide()
+        val challenged = server.onHello(client.hello()) as CameraHandshake.Outcome.Challenged
+        val auth = client.onChallenge(challenged.challenge) as ViewerHandshake.Outcome.Authenticating
+        val replacement = openPairingWindow()
+
+        val outcome = server.onAuth(auth.auth)
+
+        assertEquals(Bye.Reason.PAIRING_EXPIRED, (outcome as CameraHandshake.Outcome.Rejected).reason)
+        assertEquals(CameraPairingSession.State.ACTIVE, replacement.state(now))
+    }
+
+    @Test
     fun `an unpaired key is refused before any application data`() {
         val stranger = JvmIdentitySigner.generate()
         val client = ViewerHandshake(stranger, camera.identity, servedCertHash, "Stranger")
