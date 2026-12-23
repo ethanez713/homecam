@@ -298,7 +298,12 @@ class SignalingServer(
             SignalMessage.BodyCase.ANSWER -> ifAuthenticated(session) { listener?.onAnswer(it, message.answer) }
             SignalMessage.BodyCase.CANDIDATE -> ifAuthenticated(session) { listener?.onCandidate(it, message.candidate) }
             SignalMessage.BodyCase.RPC -> ifAuthenticated(session) { it.rpc.onMessage(message.rpc) }
-            SignalMessage.BodyCase.BYE -> session.socket.close()
+            SignalMessage.BodyCase.BYE -> {
+                // The viewer checks its half of the media path; what it found belongs in this log too.
+                val mismatch = message.bye.reason == Bye.Reason.FINGERPRINT_MISMATCH
+                end(session, if (mismatch) Bye.Reason.FINGERPRINT_MISMATCH else Bye.Reason.HANGUP)
+                session.socket.close()
+            }
             // An unknown body from a newer viewer degrades rather than erroring (§4.2).
             else -> Unit
         }

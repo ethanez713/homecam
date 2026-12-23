@@ -1,9 +1,11 @@
 package com.homecam.app.viewer
 
 import android.content.Context
+import com.homecam.app.AppGraph
 import com.homecam.app.media.ViewerMediaSession
 import com.homecam.app.net.SignalingClient
 import com.homecam.core.rpc.Controls
+import com.homecam.proto.AuditEvent
 import com.homecam.proto.Bye
 import com.homecam.proto.Focus
 import com.homecam.proto.Candidate
@@ -18,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.webrtc.VideoTrack
@@ -62,8 +65,9 @@ class ViewerSession(
         }
 
         override fun tearDown(reason: Bye.Reason, detail: String) {
-            _ended.value = reason to detail
-            close()
+            if (reason == Bye.Reason.FINGERPRINT_MISMATCH) recordMismatch(detail)
+            end(reason, detail)
+            close(reason)
         }
     }
 
@@ -81,8 +85,22 @@ class ViewerSession(
             override fun onAnswer(sdp: Sdp) = Unit
             override fun onCandidate(candidate: Candidate) = media.onCandidate(candidate)
             override fun onClosed(reason: Bye.Reason, detail: String) {
-                _ended.value = reason to detail
+                end(reason, detail)
             }
+        }
+    }
+
+    /** The first reason is the real one; the socket closing after it only says that it closed. */
+    private fun end(reason: Bye.Reason, detail: String) { _ended.compareAndSet(null, reason to detail) }
+
+    private fun recordMismatch(detail: String) {
+        val graph = AppGraph.get(context)
+        graph.scope.launch {
+            graph.audit.record(
+                AuditEvent.Kind.FINGERPRINT_MISMATCH,
+                viewerFingerprint = client.camera.shortFingerprint,
+                detail = detail,
+            )
         }
     }
 
@@ -182,10 +200,10 @@ class ViewerSession(
         )
     }
 
-    fun close() {
+    fun close(reason: Bye.Reason = Bye.Reason.HANGUP) {
         _videos.value = emptyMap()
         media.close()
-        client.close()
+        client.close(reason)
     }
 
     private companion object {
