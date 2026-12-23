@@ -1,6 +1,7 @@
 package com.homecam.app
 
 import android.content.Context
+import android.util.Log
 import com.homecam.app.alerts.ViewerDiagnostics
 import com.homecam.app.camera.CameraDiagnostics
 import com.homecam.app.camera.CameraNode
@@ -9,6 +10,7 @@ import com.homecam.app.data.AuditLog
 import com.homecam.app.data.HomecamDatabase
 import com.homecam.app.data.SettingsStore
 import com.homecam.app.viewer.ViewerNode
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,7 +26,12 @@ class AppGraph private constructor(context: Context) {
     val database: HomecamDatabase = HomecamDatabase.get(app)
     val audit: AuditLog = AuditLog(database.audit(), java.io.File(app.filesDir, "audit-head.bin"))
     val settings: SettingsStore = SettingsStore(app)
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** For work that outlives a screen. One job failing, on a full disk say, must not end the process and the recording. */
+    val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            CoroutineExceptionHandler { _, e -> Log.e("AppGraph", "background work failed", e) },
+    )
 
     /** Persistent camera diagnostics for the device gates; one run id per process. */
     val diagnostics: CameraDiagnostics by lazy { CameraDiagnostics(app) }
