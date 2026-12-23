@@ -2,23 +2,22 @@ package com.homecam.app.viewer.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.util.Log
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -26,10 +25,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxWidth
 import com.homecam.app.R
+import com.homecam.app.qr.QrCode
 import com.homecam.app.ui.kit.EmptyState
 import com.homecam.app.ui.kit.Gutter
 import com.homecam.app.ui.kit.PrimaryButton
@@ -38,13 +38,10 @@ import com.homecam.app.ui.kit.TopBar
 import com.homecam.app.ui.theme.Ethan
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.unit.dp
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
 import com.homecam.core.pairing.CameraPairingSession
 import com.homecam.proto.PairingInvite
 import java.util.concurrent.Executors
@@ -86,54 +83,75 @@ fun ScanScreen(onBack: () -> Unit, onScanned: (PairingInvite) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalGetImage::class)
 @Composable
 private fun BarcodeCamera(onScanned: (PairingInvite) -> Unit) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val executor = remember { Executors.newSingleThreadExecutor() }
-    val scanner = remember { BarcodeScanning.getClient() }
-    // One invite is enough; a second callback while the caller is navigating away would
-    // try to pair twice with a token that is already spent.
-    var handled by remember { mutableStateOf(false) }
+    val deliver by rememberUpdatedState(onScanned)
+    val scanner = remember { InviteScanner { deliver(it) } }
 
-    DisposableEffect(Unit) {
-        onDispose { executor.shutdown(); scanner.close() }
-    }
+    DisposableEffect(scanner) { onDispose(scanner::close) }
 
     AndroidView(
         modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            val previewView = PreviewView(ctx)
-            val providerFuture = ProcessCameraProvider.getInstance(ctx)
-            providerFuture.addListener({
-                val provider = providerFuture.get()
-                val preview = Preview.Builder().build()
-                    .also { it.surfaceProvider = previewView.surfaceProvider }
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                analysis.setAnalyzer(executor) { proxy ->
-                    val image = proxy.image
-                    if (image == null || handled) {
-                        proxy.close()
-                        return@setAnalyzer
-                    }
-                    scanner.process(InputImage.fromMediaImage(image, proxy.imageInfo.rotationDegrees))
-                        .addOnSuccessListener { codes ->
-                            codes.firstNotNullOfOrNull { it.decoded() }?.let {
-                                if (!handled) { handled = true; onScanned(it) }
-                            }
-                        }
-                        .addOnCompleteListener { proxy.close() }
-                }
-                provider.unbindAll()
-                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-            }, ContextCompat.getMainExecutor(ctx))
-            previewView
-        },
+        factory = { context -> PreviewView(context).also { scanner.start(it, lifecycleOwner) } },
     )
 }
 
-private fun Barcode.decoded(): PairingInvite? =
-    rawValue?.let { CameraPairingSession.decodeInvite(it) }
+/** Holds the back camera from [start] until [close] and reports the first pairing code it sees, once. */
+private class InviteScanner(private val onScanned: (PairingInvite) -> Unit) {
+    private val executor = Executors.newSingleThreadExecutor()
+    private var provider: ProcessCameraProvider? = null
+    private var finished = false
+
+    fun start(previewView: PreviewView, lifecycleOwner: LifecycleOwner) {
+        val main = ContextCompat.getMainExecutor(previewView.context)
+        val opening = ProcessCameraProvider.getInstance(previewView.context)
+        opening.addListener({
+            if (finished) return@addListener
+            val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder().setResolutionStrategy(
+                        ResolutionStrategy(ANALYSIS_SIZE, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+                    ).build(),
+                )
+                .build()
+            analysis.setAnalyzer(executor) { frame ->
+                val invite = frame.use { QrCode.read(it.luma(), it.planes[0].rowStride, it.width, it.height) }
+                    ?.let(CameraPairingSession::decodeInvite)
+                if (invite != null) main.execute { report(invite) }
+            }
+            try {
+                provider = opening.get().also {
+                    it.unbindAll()
+                    it.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                }
+            } catch (e: Exception) {
+                Log.w("ScanScreen", "could not open the back camera", e)
+            }
+        }, main)
+    }
+
+    fun close() {
+        finished = true
+        provider?.unbindAll()
+        executor.shutdown()
+    }
+
+    /** The code is spent by its first use, so a second frame showing it must not pair again. */
+    private fun report(invite: PairingInvite) {
+        if (finished) return
+        finished = true
+        onScanned(invite)
+    }
+
+    private fun ImageProxy.luma(): ByteArray {
+        val buffer = planes[0].buffer
+        return ByteArray(buffer.remaining()).also(buffer::get)
+    }
+
+    private companion object {
+        val ANALYSIS_SIZE = Size(1280, 720)
+    }
+}

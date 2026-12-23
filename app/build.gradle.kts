@@ -102,7 +102,6 @@ dependencies {
     implementation(libs.java.websocket)
     implementation(libs.slf4j.api)
     implementation(libs.zxing.core)
-    implementation(libs.mlkit.barcode.scanning)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.junit)
