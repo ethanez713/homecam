@@ -312,21 +312,23 @@ class SignalingServer(
                 // which a socket closing meanwhile must not cut in half.
                 val admitted = withContext(NonCancellable) { node.admission.withLock {
                     if (!outcome.pairedNow && !node.isAllowed(outcome.viewer)) return@withLock false
+                    // The name a viewer paired under stays its name; it cannot sign the log as another.
+                    val label: String
                     if (outcome.pairedNow) {
-                        node.completePairing(
-                            outcome.viewer, outcome.label, session.sourceIp, outcome.verificationPhrase,
-                        )
+                        label = outcome.label
+                        node.completePairing(outcome.viewer, label, session.sourceIp, outcome.verificationPhrase)
                     } else {
-                        graph.database.viewers()
-                            .touch(outcome.viewer.shortFingerprint, System.currentTimeMillis())
+                        val viewers = graph.database.viewers()
+                        label = viewers.byFingerprint(outcome.viewer.shortFingerprint)?.label ?: outcome.label
+                        viewers.touch(outcome.viewer.shortFingerprint, System.currentTimeMillis())
                         graph.audit.record(
                             AuditEvent.Kind.SESSION_OPENED,
                             viewerFingerprint = outcome.viewer.shortFingerprint,
-                            viewerLabel = outcome.label,
+                            viewerLabel = label,
                             sourceIp = session.sourceIp,
                         )
                     }
-                    session.accept(outcome.viewer, outcome.label)
+                    session.accept(outcome.viewer, label)
                     true
                 } }
                 if (!admitted) {
@@ -353,7 +355,7 @@ class SignalingServer(
                     status = statusProvider,
                     media = mediaController,
                     clips = clipStore,
-                    viewerLabel = outcome.label,
+                    viewerLabel = session.label,
                     viewerFingerprint = outcome.viewer.shortFingerprint,
                     viewerIp = session.sourceIp,
                     connectionId = session.id,

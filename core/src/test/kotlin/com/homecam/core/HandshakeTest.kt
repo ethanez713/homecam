@@ -115,6 +115,19 @@ class HandshakeTest {
     }
 
     @Test
+    fun `a finished handshake cannot be run again on the same connection`() {
+        allowlist += viewer.identity
+        val server = cameraSide()
+        val client = ViewerHandshake(viewer, camera.identity, servedCertHash, "Phone")
+        val challenged = server.onHello(client.hello()) as CameraHandshake.Outcome.Challenged
+        val auth = client.onChallenge(challenged.challenge) as ViewerHandshake.Outcome.Authenticating
+        assertTrue(server.onAuth(auth.auth) is CameraHandshake.Outcome.Accepted)
+
+        assertTrue(server.onAuth(auth.auth) is CameraHandshake.Outcome.Rejected)
+        assertTrue(server.onHello(client.hello()) is CameraHandshake.Outcome.Rejected)
+    }
+
+    @Test
     fun `an identity key on another curve is refused`() {
         val p384 = java.security.KeyPairGenerator.getInstance("EC")
             .apply { initialize(java.security.spec.ECGenParameterSpec("secp384r1")) }

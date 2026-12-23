@@ -108,7 +108,7 @@ class CameraNode(private val graph: AppGraph) {
             ViewerEntity(
                 fingerprint = viewer.shortFingerprint,
                 publicKey = viewer.spki,
-                label = label.ifBlank { "Unnamed device" },
+                label = label,
                 pairedAtMs = now(),
                 lastSeenMs = now(),
             )

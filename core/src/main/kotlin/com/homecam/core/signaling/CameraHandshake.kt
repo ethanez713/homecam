@@ -39,11 +39,22 @@ class CameraHandshake(
         data class Rejected(val reason: Bye.Reason, val result: AuthResult) : Outcome
     }
 
+    private enum class Step { HELLO, AUTH, DONE }
+
+    private var step = Step.HELLO
     private var viewer: IdentityKey? = null
     private var transcript: Transcript? = null
     private var pairing: CameraPairingSession? = null
 
+    /** Each message is taken once, in order: a connection that fails or finishes needs a new handshake. */
+    private fun advance(from: Step, to: Step): Boolean {
+        val inOrder = step == from
+        step = if (inOrder) to else Step.DONE
+        return inOrder
+    }
+
     fun onHello(hello: Hello): Outcome {
+        if (!advance(Step.HELLO, Step.AUTH)) return reject(Bye.Reason.AUTH_FAILED)
         if (hello.protocolVersion != PROTOCOL_VERSION) return reject(Bye.Reason.INCOMPATIBLE)
         if (hello.viewerNonce.size() != NONCE_BYTES) return reject(Bye.Reason.AUTH_FAILED)
 
@@ -83,6 +94,7 @@ class CameraHandshake(
     }
 
     fun onAuth(auth: Auth): Outcome {
+        if (!advance(Step.AUTH, Step.DONE)) return reject(Bye.Reason.AUTH_FAILED)
         val peer = viewer ?: return reject(Bye.Reason.AUTH_FAILED)
         val built = transcript ?: return reject(Bye.Reason.AUTH_FAILED)
 
@@ -102,7 +114,7 @@ class CameraHandshake(
         val phrase = built.verificationPhrase()
         return Outcome.Accepted(
             viewer = peer,
-            label = auth.deviceLabel,
+            label = DeviceLabel.clean(auth.deviceLabel),
             verificationPhrase = phrase,
             pairedNow = window != null,
             result = AuthResult.newBuilder().setOk(true).setVerificationPhrase(phrase).build(),
