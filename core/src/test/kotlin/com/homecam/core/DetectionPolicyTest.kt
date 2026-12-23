@@ -186,4 +186,12 @@ class MotionGateTest {
         gate.accept(still, 0)
         assertFalse(gate.accept(IntArray(16) { 100 }, 100))
     }
+
+    @Test
+    fun `a window that ends when it starts lasts the whole day`() {
+        val allMonday = schedule(window(0, 0, days = 1 shl MONDAY))
+        assertTrue(DetectionPolicy.isWithinSchedule(allMonday, 0, MONDAY))
+        assertTrue(DetectionPolicy.isWithinSchedule(allMonday, 23 * 60 + 59, MONDAY))
+        assertFalse(DetectionPolicy.isWithinSchedule(allMonday, 0, TUESDAY))
+    }
 }

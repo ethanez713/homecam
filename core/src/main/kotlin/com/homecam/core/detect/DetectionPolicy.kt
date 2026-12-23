@@ -49,7 +49,8 @@ object DetectionPolicy {
      * [minuteOfDay] is local time, [dayOfWeek] is 0 for Monday.
      *
      * A window whose end is before its start wraps past midnight, which is the normal way
-     * to say "overnight" and the case a naive range check gets silently wrong.
+     * to say "overnight" and the case a naive range check gets silently wrong. One that ends
+     * when it starts is the whole day round.
      */
     fun isWithinSchedule(schedule: DetectionSchedule, minuteOfDay: Int, dayOfWeek: Int): Boolean {
         if (!schedule.enabled || schedule.windowsCount == 0) return true
@@ -58,7 +59,7 @@ object DetectionPolicy {
             val yesterday = window.daysMask and (1 shl ((dayOfWeek + 6) % 7)) != 0
             val start = window.startMinute.toInt()
             val end = window.endMinute.toInt()
-            if (start <= end) today && minuteOfDay >= start && minuteOfDay < end
+            if (start < end) today && minuteOfDay >= start && minuteOfDay < end
             // The wrapped half belongs to the day the window *started* on.
             else (today && minuteOfDay >= start) || (yesterday && minuteOfDay < end)
         }
