@@ -32,7 +32,7 @@ class PcmWindowerTest {
     }
 
     @Test
-    fun `a constant quarter-scale signal reads about -12 dBFS`() {
+    fun `a constant half-scale signal reads about -6 dBFS`() {
         val got = mutableListOf<Pair<FloatArray, Float>>()
         val w = windower(160, got)
         val data = pcm(4_800) { 16384 }

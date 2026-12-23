@@ -38,7 +38,7 @@ class PairingInviteTest {
         // Version 10-L in byte mode holds 274 bytes. Denser than that starts wanting a
         // steady hand and good light.
         val text = session().inviteText()
-        assertTrue("invite was ${'$'}{text.length} chars", text.length <= 274)
+        assertTrue("invite was ${text.length} chars", text.length <= 274)
     }
 
     @Test
