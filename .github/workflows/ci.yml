@@ -29,6 +29,31 @@ jobs:
       - name: Test :core
         run: ./gradlew --no-daemon :core:test
 
+      # The harness only builds when it is pointed at a camera; these values name none.
+      - name: Compile the security harness
+        run: ./gradlew --no-daemon :core:compileDeviceTestKotlin -Pdevice.host=none -Pdevice.port=1 -Pdevice.serial=none
+
+  app:
+    name: Android app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Test, lint and compile the device tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:compileDebugAndroidTestKotlin
+
+      - name: Build the release APK
+        run: ./gradlew --no-daemon :app:assembleRelease
+
   tools:
     name: tools
     runs-on: ubuntu-latest
