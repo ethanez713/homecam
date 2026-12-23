@@ -148,15 +148,16 @@ androidComponents {
                             .filter { it.name.startsWith("lib/") && it.name.endsWith(".so") }
                             .forEach { entry ->
                                 val bytes = zip.getInputStream(entry).readBytes()
-                                val alignment = maxLoadAlignment(bytes)
+                                val alignment = smallestLoadAlignment(bytes)
                                 checked++
-                                if (alignment != null && alignment < required) {
+                                if (alignment == null || alignment < required) {
                                     offenders += "${apk.name}!${entry.name} aligned to $alignment"
                                 }
                             }
                     }
                 }
 
+                if (checked == 0) throw GradleException("No native libraries found to check in ${apkDirectory.get().asFile}")
                 if (offenders.isNotEmpty()) {
                     throw GradleException(
                         "Not 16 KB page compatible:\n" + offenders.joinToString("\n") { "  $it" } +
@@ -172,8 +173,8 @@ androidComponents {
     }
 }
 
-/** Largest `p_align` across the PT_LOAD segments, or null if this is not an ELF file. */
-fun maxLoadAlignment(bytes: ByteArray): Long? {
+/** The segment that decides it: `p_align` of the least aligned PT_LOAD, or null if this is not an ELF file. */
+fun smallestLoadAlignment(bytes: ByteArray): Long? {
     if (bytes.size < 64 || bytes[0] != 0x7F.toByte() ||
         bytes[1] != 'E'.code.toByte() || bytes[2] != 'L'.code.toByte() || bytes[3] != 'F'.code.toByte()
     ) return null
@@ -194,14 +195,14 @@ fun maxLoadAlignment(bytes: ByteArray): Long? {
         entryCount = buffer.getShort(44).toInt()
     }
 
-    var maximum = 0L
+    var smallest: Long? = null
     for (i in 0 until entryCount) {
         val base = (programHeaderOffset + i.toLong() * entrySize).toInt()
-        if (base < 0 || base + entrySize > bytes.size) return maximum.takeIf { it > 0 }
+        if (base < 0 || base + entrySize > bytes.size) return null
         if (buffer.getInt(base) != 1) continue  // PT_LOAD
         val align = if (is64Bit) buffer.getLong(base + 48) else buffer.getInt(base + 28).toLong()
-        if (align > maximum) maximum = align
+        smallest = minOf(smallest ?: align, align)
     }
-    return maximum.takeIf { it > 0 }
+    return smallest
 }
 
