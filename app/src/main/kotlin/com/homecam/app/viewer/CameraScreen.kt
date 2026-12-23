@@ -185,6 +185,8 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
 
     LaunchedEffect(camera.fingerprint, attempt, foreground) {
         if (!foreground) return@LaunchedEffect
+        val turningOff = disarmPrivacy
+        disarmPrivacy = false
         runCatching {
             // Read here: a new remote address restarts this before the screen has been handed the new row.
             val stored = node.byFingerprint(camera.fingerprint) ?: return@runCatching
@@ -207,11 +209,7 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
             capabilities = client.link.capabilities()
             phrase = client.verificationPhrase.orEmpty()
             via = if (address.host == stored.remoteHost) "Remote" else "Home network"
-            val turningOff = disarmPrivacy
-            if (turningOff) {
-                settings = client.link.setPrivacyMode(false)
-                disarmPrivacy = false
-            }
+            if (turningOff) settings = client.link.setPrivacyMode(false)
             // Status is what the camera is doing now. A settings read can lag behind it.
             val privateNow = !turningOff && (status?.privacyMode == true || settings?.privacyMode == true)
             if (privateNow) {
