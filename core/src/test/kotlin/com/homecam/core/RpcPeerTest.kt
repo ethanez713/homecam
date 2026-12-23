@@ -12,6 +12,9 @@ import com.homecam.proto.RuntimeStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -117,6 +120,30 @@ class RpcPeerTest {
         } catch (e: RpcRemoteException) {
             assertEquals(RpcError.Code.INTERNAL, e.code)
         }
+    }
+
+    @Test
+    fun `cancelling a connection stops its handler without sending an error`() = runTest {
+        val sent = mutableListOf<RpcMessage>()
+        val peer = RpcPeer { sent += it }
+        peer.register(RpcMessage.Service.STATUS, Controls.Status.RUNTIME) { awaitCancellation() }
+        val serving = launch { peer.onMessage(statusRequest()) }
+        yield()
+
+        serving.cancelAndJoin()
+
+        assertTrue("sent $sent", sent.isEmpty())
+    }
+
+    @Test
+    fun `a handler whose own wait times out answers with DEADLINE_EXCEEDED`() = runTest {
+        val sent = mutableListOf<RpcMessage>()
+        val peer = RpcPeer { sent += it }
+        peer.register(RpcMessage.Service.STATUS, Controls.Status.RUNTIME) { withTimeout(10) { awaitCancellation() } }
+
+        peer.onMessage(statusRequest())
+
+        assertEquals(RpcError.Code.DEADLINE_EXCEEDED, RpcError.parseFrom(sent.single().payload).code)
     }
 
     @Test
@@ -287,6 +314,13 @@ private fun chunk(id: Int, byte: Int): RpcMessage = RpcMessage.newBuilder()
     .setControl(Controls.Media.CLIP_DATA)
     .setId(id)
     .setPayload(ByteString.copyFrom(byteArrayOf(byte.toByte())))
+    .build()
+
+private fun statusRequest(): RpcMessage = RpcMessage.newBuilder()
+    .setType(RpcMessage.Type.REQUEST)
+    .setService(RpcMessage.Service.STATUS)
+    .setControl(Controls.Status.RUNTIME)
+    .setId(7)
     .build()
 
 private fun response(id: Int): RpcMessage = RpcMessage.newBuilder()

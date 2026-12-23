@@ -3,12 +3,13 @@ package com.homecam.core.rpc
 import com.google.protobuf.ByteString
 import com.homecam.proto.RpcError
 import com.homecam.proto.RpcMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -39,7 +40,7 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
     private val handlers = HashMap<Long, RpcHandler>()
     private val pending = HashMap<Int, CompletableDeferred<RpcMessage>>()
     private val streams = HashMap<Int, Channel<ByteString>>()
-    private val lock = Mutex()
+    private val lock = Any()
     private val nextId = AtomicInteger(1)
 
     fun register(service: RpcMessage.Service, control: Int, handler: RpcHandler) {
@@ -68,7 +69,7 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
     ): ByteString {
         val id = nextId.getAndIncrement()
         val reply = CompletableDeferred<RpcMessage>()
-        lock.withLock { pending[id] = reply }
+        synchronized(lock) { pending[id] = reply }
         try {
             send(envelope(RpcMessage.Type.REQUEST, service.number, control, id, payload))
             val response = withTimeout(timeoutMs) { reply.await() }
@@ -78,7 +79,7 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
             }
             return response.payload
         } finally {
-            lock.withLock { pending.remove(id); streams.remove(id) }
+            synchronized(lock) { pending.remove(id); streams.remove(id) }
         }
     }
 
@@ -98,7 +99,7 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
         val id = nextId.getAndIncrement()
         val reply = CompletableDeferred<RpcMessage>()
         val chunks = Channel<ByteString>(Channel.UNLIMITED)
-        lock.withLock {
+        synchronized(lock) {
             pending[id] = reply
             streams[id] = chunks
         }
@@ -123,7 +124,7 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
             }
         } finally {
             chunks.close()
-            lock.withLock { pending.remove(id); streams.remove(id) }
+            synchronized(lock) { pending.remove(id); streams.remove(id) }
         }
     }
 
@@ -131,13 +132,13 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
         send(envelope(RpcMessage.Type.STREAM, request.serviceValue, request.control, request.id, chunk))
     }
 
-    suspend fun failAllPending(reason: String) {
+    fun failAllPending(reason: String) {
         val error = envelope(
             RpcMessage.Type.ERROR, 0, 0, 0,
             RpcError.newBuilder().setCode(RpcError.Code.UNAVAILABLE).setMessage(reason)
                 .build().toByteString(),
         )
-        val (waiting, open) = lock.withLock {
+        val (waiting, open) = synchronized(lock) {
             val waiting = pending.values.toList()
             val open = streams.values.toList()
             pending.clear()
@@ -148,15 +149,15 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
         waiting.forEach { it.complete(error) }
     }
 
-    private suspend fun enqueue(message: RpcMessage) {
-        val channel = lock.withLock { streams[message.id] } ?: return
+    private fun enqueue(message: RpcMessage) {
+        val channel = synchronized(lock) { streams[message.id] } ?: return
         channel.trySend(message.payload)
     }
 
-    private suspend fun complete(message: RpcMessage) {
+    private fun complete(message: RpcMessage) {
         val channel: Channel<ByteString>?
         val waiting: CompletableDeferred<RpcMessage>?
-        lock.withLock {
+        synchronized(lock) {
             channel = streams.remove(message.id)
             waiting = pending.remove(message.id)
         }
@@ -173,6 +174,10 @@ class RpcPeer(private val send: suspend (RpcMessage) -> Unit) {
             if (wantsReply) send(respond(request, payload ?: ByteString.EMPTY))
         } catch (e: RpcException) {
             if (wantsReply) send(fail(request, e.code, e.message))
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            // This coroutine is still running, so what was cancelled is something the handler waited on.
+            if (wantsReply) send(fail(request, RpcError.Code.DEADLINE_EXCEEDED, "timed out"))
         } catch (e: Exception) {
             if (wantsReply) send(fail(request, RpcError.Code.INTERNAL, e.message ?: e::class.java.simpleName))
         }
