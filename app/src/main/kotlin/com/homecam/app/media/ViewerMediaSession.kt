@@ -33,7 +33,7 @@ class ViewerMediaSession(
     private val commitment = DtlsCommitment()
     private var connection: PeerConnection? = null
     private var microphone: AudioTrack? = null
-    private var closed = false
+    @Volatile private var closed = false
     private val diagnostics = com.homecam.app.AppGraph.get(context).viewerDiagnostics
     private val statsHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val statsTick = object : Runnable {
@@ -77,7 +77,9 @@ class ViewerMediaSession(
      */
     fun setMicrophoneEnabled(enabled: Boolean) { microphone?.setEnabled(enabled) }
 
+    @Synchronized
     fun onOffer(offer: Sdp) {
+        if (closed) return
         when (val result = commitment.check(offer.sdp, offer.dtlsFingerprint)) {
             DtlsCommitment.Result.ACCEPTED -> accept(offer)
             // §2.5: a session whose media path does not match the identity that was
@@ -150,6 +152,7 @@ class ViewerMediaSession(
         )
     }
 
+    @Synchronized
     fun onCandidate(candidate: Candidate) {
         Log.v(TAG, "ice remote ${candidate.candidate}")
         connection?.addIceCandidate(
@@ -157,6 +160,7 @@ class ViewerMediaSession(
         )
     }
 
+    @Synchronized
     fun close() {
         if (closed) return
         closed = true

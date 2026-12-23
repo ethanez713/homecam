@@ -67,7 +67,13 @@ class ViewerSession(
         override fun tearDown(reason: Bye.Reason, detail: String) {
             if (reason == Bye.Reason.FINGERPRINT_MISMATCH) recordMismatch(detail)
             end(reason, detail)
-            close(reason)
+            _videos.value = emptyMap()
+            // libwebrtc calls this from its own thread, and cannot dispose of a connection
+            // from inside one of that connection's callbacks.
+            AppGraph.get(context).scope.launch {
+                delay(SINK_DETACH_MS)
+                close(reason)
+            }
         }
     }
 
