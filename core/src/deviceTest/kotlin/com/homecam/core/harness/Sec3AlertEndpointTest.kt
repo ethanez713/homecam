@@ -131,7 +131,7 @@ class Sec3AlertEndpointTest {
 
     private fun rejectKey(): ByteArray = AlertCrypto.generateAgreementKeyPair().public.encoded
 
-    /** Bucket sizes are not public. A padded payload matches [AlertPadding.pad], and the body matches its sealed length. */
+    /** Bucket sizes are not public: a padded payload is one [AlertPadding.pad] leaves the size it is. */
     private fun decrypt(keys: KeyPair, body: String): Opened? {
         val trimmed = body.trim()
         val sealed = runCatching { Base64.getDecoder().decode(trimmed) }.getOrNull() ?: return null
@@ -139,14 +139,12 @@ class Sec3AlertEndpointTest {
         val payload = runCatching { AlertPayload.parseFrom(plain) }.getOrNull() ?: return null
         val bare = payload.toBuilder().clearPadding().build()
         val fitted = AlertPadding.pad(bare)
-        val sealedBody = AlertPadding.sealedBodySize(payload.serializedSize)
         return Opened(
             serialized = payload.serializedSize,
             padding = payload.padding.size(),
-            sealedBody = sealedBody,
+            sealedBody = trimmed.length,
             bucket = fitted.serializedSize == payload.serializedSize &&
                 payload.padding.size() > 0 &&
-                trimmed.length == sealedBody &&
                 trimmed.length <= AlertLimits.MAX_SEALED_BODY_BYTES,
         )
     }

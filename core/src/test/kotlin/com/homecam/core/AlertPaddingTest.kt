@@ -47,6 +47,14 @@ class AlertPaddingTest {
         assertEquals(full.toBuilder().clearPadding().build(), padded.toBuilder().clearPadding().build())
     }
 
+    @Test(timeout = 20_000)
+    fun `every thumbnail size up to the limit lands exactly on a bucket`() {
+        val buckets = (0..AlertLimits.MAX_THUMBNAIL_BYTES)
+            .map { AlertPadding.pad(alert(thumbnail = it)).serializedSize }
+            .toSet()
+        assertEquals(setOf(512, 1024, 2048, 2944), buckets)
+    }
+
     @Test
     fun `an already padded payload is padded again to the same size, not grown`() {
         val once = AlertPadding.pad(alert(thumbnail = 400))
