@@ -4,6 +4,7 @@ import android.util.Log
 import com.homecam.app.crypto.DeviceIdentity
 import com.homecam.core.crypto.IdentityKey
 import com.homecam.core.rpc.RpcPeer
+import com.homecam.core.signaling.HostPort
 import com.homecam.core.signaling.ViewerHandshake
 import com.homecam.proto.Bye
 import com.homecam.proto.Candidate
@@ -19,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.java_websocket.client.WebSocketClient
+import org.java_websocket.drafts.Draft_6455
 import org.java_websocket.handshake.ServerHandshake
 import java.net.URI
 import java.security.MessageDigest
@@ -32,7 +34,7 @@ import javax.net.ssl.SSLParameters
  */
 class SignalingClient(
     private val identity: DeviceIdentity,
-    private val camera: IdentityKey,
+    val camera: IdentityKey,
     private val deviceLabel: String,
     host: String,
     port: Int,
@@ -86,13 +88,18 @@ class SignalingClient(
     private val authenticated = CompletableDeferred<String>()
     private var closeReason: Bye.Reason = Bye.Reason.UNSPECIFIED
     private var closeDetail = ""
+    @Volatile private var abandoned = false
 
     private val tls = PinnedTls.clientContext(camera.spki) { certificate ->
         servedCertificateHash = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
     }
 
-    private val socket = object : WebSocketClient(URI("wss://$host:$port${Signaling.PATH}")) {
+    private val socket = object : WebSocketClient(
+        URI("wss://${HostPort.forUri(host)}:$port${Signaling.PATH}"), Draft_6455(), null, CONNECT_TIMEOUT_MS,
+    ) {
         override fun onOpen(handshakedata: ServerHandshake) {
+            // Closing a socket that is still connecting does nothing, so it is closed here instead.
+            if (abandoned) return close()
             val bound = servedCertificateHash
             if (bound == null) {
                 closeReason = Bye.Reason.AUTH_FAILED
@@ -142,9 +149,12 @@ class SignalingClient(
     }
 
     /** Connects, completes the mutual handshake, and returns the verification phrase. */
-    suspend fun connect(): String {
+    suspend fun connect(): String = try {
         socket.connect()
-        return authenticated.await()
+        authenticated.await()
+    } catch (e: Throwable) {
+        close()
+        throw e
     }
 
     fun send(message: SignalMessage) {
@@ -152,6 +162,7 @@ class SignalingClient(
     }
 
     fun close(reason: Bye.Reason = Bye.Reason.HANGUP) {
+        abandoned = true
         send(SignalMessage.newBuilder().setBye(Bye.newBuilder().setReason(reason)).build())
         socket.close()
     }
@@ -211,21 +222,24 @@ class SignalingClient(
     }
 
     private fun onAuthResult(message: SignalMessage) {
+        // Derived here from the transcript, never taken from the camera, so a relay shows up as
+        // two different codes on two screens. Without one the camera skipped its challenge.
+        val phrase = pendingPhrase
         val refusal = handshake.onAuthResult(message.authResult)
-        if (refusal != null) {
-            closeReason = refusal
+        if (refusal != null || phrase == null) {
+            closeReason = refusal ?: Bye.Reason.AUTH_FAILED
             socket.close()
             return
         }
-        // The phrase is derived locally from the transcript; the camera echoes its own so
-        // a mismatch shows up as two different codes on two screens rather than silence.
-        val phrase = pendingPhrase ?: message.authResult.verificationPhrase
         verificationPhrase = phrase
         authenticated.complete(phrase)
         listener?.onAuthenticated(phrase)
     }
 
-    private companion object { const val TAG = "SignalingClient" }
+    private companion object {
+        const val TAG = "SignalingClient"
+        const val CONNECT_TIMEOUT_MS = 10_000
+    }
 }
 
 class SignalingRefused(val reason: Bye.Reason) : Exception("camera refused the connection: $reason")
