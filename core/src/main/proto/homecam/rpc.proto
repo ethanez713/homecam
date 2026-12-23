@@ -5,8 +5,8 @@ package homecam;
 option java_package = "com.homecam.proto";
 option java_multiple_files = true;
 
-// The single envelope for everything that is not media. Carried on the WebRTC
-// DataChannel. See docs/PLAN.md §4.2.
+// The single envelope for everything that is not media. Carried on the signaling
+// WebSocket. See docs/PLAN.md §4.2 and docs/DECISIONS.md D5.
 message RpcMessage {
   enum Type {
     REQUEST = 0;

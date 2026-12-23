@@ -215,10 +215,13 @@ class CameraServices(
 
         peer.register(RpcMessage.Service.MEDIA, Controls.Media.CLIP_DATA) { request ->
             // Streamed in chunks: a two-minute 720p clip is tens of megabytes and would
-            // not fit one DataChannel message, let alone one WebSocket frame.
+            // not fit one WebSocket frame.
             val ask = ClipData.parseFrom(request.payload)
             val file = clips().file(ask.clipId)
                 ?: throw RpcException(RpcError.Code.NOT_FOUND, "no clip ${ask.clipId}")
+            if (ask.offset !in 0..file.length()) {
+                throw RpcException(RpcError.Code.INVALID_ARGUMENT, "no byte ${ask.offset} in ${ask.clipId}")
+            }
 
             graph.audit.record(
                 AuditEvent.Kind.CLIP_VIEWED,
@@ -228,7 +231,7 @@ class CameraServices(
             )
 
             file.inputStream().use { stream ->
-                stream.skip(ask.offset)
+                stream.channel.position(ask.offset)
                 var offset = ask.offset
                 val buffer = ByteArray(CLIP_CHUNK_BYTES)
                 while (true) {

@@ -33,7 +33,7 @@ class RpcRemoteException(val code: RpcError.Code, override val message: String) 
 class RpcTimeoutException : Exception("no answer in time")
 
 /**
- * Both directions of the DataChannel protocol: serves registered methods and correlates
+ * Both directions of the control protocol: serves registered methods and correlates
  * replies to requests it made.
  *
  * Forward compatibility is the point of the two serving rules. An **unknown service or

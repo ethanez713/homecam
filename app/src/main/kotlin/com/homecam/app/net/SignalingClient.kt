@@ -3,7 +3,6 @@ package com.homecam.app.net
 import android.util.Log
 import com.homecam.app.crypto.DeviceIdentity
 import com.homecam.core.crypto.IdentityKey
-import com.homecam.core.signaling.CameraHandshake
 import com.homecam.core.rpc.RpcPeer
 import com.homecam.core.signaling.ViewerHandshake
 import com.homecam.proto.Bye
@@ -50,18 +49,8 @@ class SignalingClient(
 
     var listener: Listener? = null
 
-    /**
-     * Control RPC for this connection, over the DataChannel when one is open and this
-     * WebSocket until then (docs/DECISIONS.md D5).
-     */
-    val rpc: RpcPeer = RpcPeer { message ->
-        val channel = dataChannelSender
-        if (channel != null) channel(message)
-        else send(SignalMessage.newBuilder().setRpc(message).build())
-    }
-
-    /** Set by the WebRTC layer once a DataChannel is open. */
-    @Volatile var dataChannelSender: (suspend (RpcMessage) -> Unit)? = null
+    /** Control RPC for this connection. It shares the WebSocket (docs/DECISIONS.md D5). */
+    val rpc: RpcPeer = RpcPeer { message -> send(SignalMessage.newBuilder().setRpc(message).build()) }
 
     /** Typed calls against this camera. */
     val link = CameraLink(rpc)
@@ -235,8 +224,6 @@ class SignalingClient(
         authenticated.complete(phrase)
         listener?.onAuthenticated(phrase)
     }
-
-    val protocolVersion: Int get() = CameraHandshake.PROTOCOL_VERSION
 
     private companion object { const val TAG = "SignalingClient" }
 }

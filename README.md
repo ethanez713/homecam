@@ -55,7 +55,7 @@ The camera's home screen shows how many devices have access. Revoking one drops 
 
 ## Architecture
 
-CameraX runs for as long as the camera service does. A privacy mask sits on those frames before any consumer, so a masked region is absent from both the live stream and the recording. The masked frames feed the recorder's encoder continuously, and a second encoder for live H.264 only while a viewer is connected. The same frames, after a motion gate, feed on-device object detection. When sound detection is on, the microphone feeds on-device sound classification. The camera also runs a TLS-pinned signaling server that admits only paired keys. RPC prefers the WebRTC DataChannel while a session is up, and uses that signaling socket otherwise. An append-only hash chain records access. Off the LAN, Tailscale is how the viewer reaches the camera. Alerts leave as ciphertext for ntfy.
+CameraX runs for as long as the camera service does. A privacy mask sits on those frames before any consumer, so a masked region is absent from both the live stream and the recording. The masked frames feed the recorder's encoder continuously, and a second encoder for live H.264 only while a viewer is connected. The same frames, after a motion gate, feed on-device object detection. When sound detection is on, the microphone feeds on-device sound classification. The camera also runs a TLS-pinned signaling server that admits only paired keys. RPC shares that socket. An append-only hash chain records access. Off the LAN, Tailscale is how the viewer reaches the camera. Alerts leave as ciphertext for ntfy.
 
 ```mermaid
 flowchart LR
@@ -81,7 +81,7 @@ flowchart LR
     viewer[Viewer]
   end
 
-  liveEnc -->|WebRTC SRTP and DataChannel RPC| viewer
+  liveEnc -->|WebRTC SRTP| viewer
   signaling -->|pinned TLS and RPC| viewer
   viewer -.->|Tailscale| signaling
   detect -->|detection alert| ntfyNode[ntfy]
@@ -111,7 +111,7 @@ D11 lets the recorder pick a hardware HEVC encoder, at 60% of the H.264 bitrate 
 
 ### RPC uses whichever authenticated channel is up
 
-PLAN §4.2 puts every non-media call on the WebRTC DataChannel. D5 sends RPC on the DataChannel when one is open, and on the signaling WebSocket until then. That socket is already a direct, pinned, mutually authenticated connection to the camera, so reading the roster or the battery does not start an encoder. While a session is up, the DataChannel is the path that still works if the WebSocket cannot cross NAT on its own. One `RpcPeer` serves both sockets. The cost is two transports for one protocol.
+PLAN §4.2 puts every non-media call on the WebRTC DataChannel. D5 sends RPC on the signaling WebSocket. That socket is already a direct, pinned, mutually authenticated connection to the camera, so reading the roster or the battery does not start an encoder. The cost is that a clip download and the session it runs beside share one socket, so the camera paces the download.
 
 ### The access log has a tail marker outside the database
 

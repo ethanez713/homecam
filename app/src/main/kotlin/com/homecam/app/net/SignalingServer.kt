@@ -6,6 +6,7 @@ import com.homecam.app.camera.CameraNode
 import com.homecam.app.camera.CameraServices
 import com.homecam.app.camera.MediaController
 import com.homecam.app.camera.RuntimeStatusProvider
+import com.homecam.core.rpc.Controls
 import com.homecam.core.rpc.RpcPeer
 import com.homecam.core.crypto.IdentityKey
 import com.homecam.core.signaling.CameraHandshake
@@ -28,12 +29,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.java_websocket.WebSocket
+import org.java_websocket.WebSocketImpl
 import org.java_websocket.drafts.Draft_6455
 import org.java_websocket.extensions.DefaultExtension
 import org.java_websocket.framing.CloseFrame
 import org.java_websocket.protocols.Protocol
 import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.server.WebSocketServer
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.util.UUID
@@ -44,7 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * certificate, in front of the mutual challenge-response that decides whether a
  * connection is allowed to exist at all.
  *
- * Everything above the handshake — SDP, ICE, and later the DataChannel — is reachable
+ * Everything above the handshake — SDP, ICE and RPC — is reachable
  * only from a connection that already proved possession of an allowlisted identity key.
  */
 class SignalingServer(
@@ -103,18 +106,20 @@ class SignalingServer(
         val openedAtMs: Long = System.currentTimeMillis()
 
         /**
-         * Control RPC for this connection. `send` goes out over the DataChannel once one
-         * is open and over this WebSocket until then, so reading status or the roster
-         * never requires a media session (docs/DECISIONS.md D5).
+         * Control RPC for this connection. It shares the WebSocket, so reading status or the
+         * roster never requires a media session (docs/DECISIONS.md D5).
          */
         val rpc: RpcPeer = RpcPeer { message ->
-            val channel = dataChannelSender
-            if (channel != null) channel(message)
-            else send(SignalMessage.newBuilder().setRpc(message).build())
+            if (message.type == RpcMessage.Type.STREAM) awaitRoom()
+            send(SignalMessage.newBuilder().setRpc(message).build())
         }
 
-        /** Set by the WebRTC layer at M4 once a DataChannel is open. */
-        @Volatile var dataChannelSender: (suspend (RpcMessage) -> Unit)? = null
+        /** The library queues without bound, so a clip read faster than the link carries it would sit in memory whole. */
+        private suspend fun awaitRoom() {
+            val queue = (socket as WebSocketImpl).outQueue
+            while (socket.isOpen && queue.size >= MAX_QUEUED_CHUNKS) delay(QUEUE_POLL_MS)
+            if (!socket.isOpen) throw IOException("the viewer is gone")
+        }
 
         internal val inbox = Channel<SignalMessage>(INBOX_CAPACITY)
         internal var pump: Job? = null
@@ -174,15 +179,6 @@ class SignalingServer(
             }
     }
 
-    fun broadcastPresence(state: Presence.State) {
-        val message = SignalMessage.newBuilder()
-            .setPresence(
-                Presence.newBuilder().setState(state).setCameraAlias(graph.settings.current.alias)
-            )
-            .build()
-        sessions.values.filter { it.authenticated }.forEach { it.send(message) }
-    }
-
     override fun onStart() {
         Log.i(TAG, "signaling server listening on ${address.port}")
         scope.launch { graph.audit.record(AuditEvent.Kind.CAMERA_STARTED, detail = "port ${address.port}") }
@@ -198,7 +194,11 @@ class SignalingServer(
         val session = PeerSession(conn)
         sessions[conn] = session
         session.pump = scope.launch {
-            for (message in session.inbox) handleOrClose(session, message)
+            for (message in session.inbox) {
+                // A download lasts as long as the clip; the viewer's other requests must not wait for it.
+                if (isDownload(message)) launch { handleOrClose(session, message) }
+                else handleOrClose(session, message)
+            }
         }
     }
 
@@ -268,6 +268,10 @@ class SignalingServer(
         Log.w(TAG, "signaling error", ex)
         conn?.close()
     }
+
+    private fun isDownload(message: SignalMessage): Boolean =
+        message.hasRpc() && message.rpc.service == RpcMessage.Service.MEDIA &&
+            message.rpc.control == Controls.Media.CLIP_DATA
 
     private suspend fun handleOrClose(session: PeerSession, message: SignalMessage) {
         try {
@@ -434,5 +438,7 @@ class SignalingServer(
         const val INBOX_CAPACITY = 256
         const val PRE_AUTH_TIMEOUT_MS = 10_000L
         const val CLOSE_GRACE_MS = 2_000L
+        const val MAX_QUEUED_CHUNKS = 8
+        const val QUEUE_POLL_MS = 5L
     }
 }

@@ -65,11 +65,10 @@ exist until TLS has completed.
 Dropping the field also takes the invite from ~280 to ~245 characters, back inside a
 version-10 QR.
 
-## D5 — RPC rides the signaling channel, and the DataChannel when one exists
+## D5 — RPC rides the signaling channel, not a DataChannel
 
-`PLAN.md` §4.2 puts the RPC envelope on the WebRTC DataChannel. Here it goes over
-whichever of the two authenticated transports is available, preferring the DataChannel
-when a media session is up.
+`PLAN.md` §4.2 puts the RPC envelope on the WebRTC DataChannel. Here it goes over the
+signaling WebSocket.
 
 Alfred puts RPC on the DataChannel because its signaling is a cloud relay it does not want
 to route control traffic through. Ours is a direct, pinned, mutually authenticated
@@ -78,10 +77,8 @@ DataChannel would mean **spinning up a peer connection and a media session to re
 battery level or the access roster**. Browsing clips or checking who has access should not
 cost a camera wakeup and an H.264 encode.
 
-The DataChannel is still preferred whenever it is open, because when a media session is
-running it is the path that survives NAT traversal without the WebSocket needing its own.
-Both feed one `RpcPeer` with one registry and one dispatcher; which socket the bytes leave
-by is a transport detail, not a second protocol.
+A DataChannel as a second path while a session is up would buy nothing: the WebSocket has to
+stay open for the session anyway, because closing it is how a revoke ends one.
 
 ## D6 — One encoder continuously; a second one only while somebody is watching
 
@@ -128,9 +125,9 @@ and empties the table.
 
 Android 15 allows a 16 KB memory page, and a native library whose ELF `LOAD` segments are
 aligned to 4 KB cannot be mapped on such a device. Of the six native libraries this APK
-packages, exactly one was 4 KB aligned: `libtask_vision_jni.so`, from
-`org.tensorflow:tensorflow-lite-task-vision:0.4.4`. The other five — including libwebrtc
-and ML Kit — were already at `0x4000`.
+packages with that library, exactly one was 4 KB aligned: `libtask_vision_jni.so`, from
+`org.tensorflow:tensorflow-lite-task-vision:0.4.4`. The other five — including libwebrtc —
+were already at `0x4000`.
 
 `0.4.4` is that library's **last** release; the Task Library was deprecated before the
 16 KB requirement existed, so there is no version to upgrade to. Two replacements were
