@@ -171,6 +171,7 @@ open class ContinuousCapture(
     }
 
     fun setTorch(on: Boolean) = capturer?.setTorch(on)
+    val torchOn: Boolean get() = capturer?.torchOn == true
 
     /**
      * True when the sensor rate changed. False when capture is not running or the state

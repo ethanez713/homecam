@@ -1125,7 +1125,10 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             .build()
     }
 
-    override fun setTorch(on: Boolean) = capture.setTorch(on) ?: Unit
+    override fun setTorch(on: Boolean) {
+        autoSpotlightOn = false
+        capture.setTorch(on)
+    }
 
     override fun setZoom(ratio: Float) {
         val position = ratio.coerceIn(0f, 1f)
@@ -1399,6 +1402,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         val dark = flash.detection.averageLuma < com.homecam.core.response.ResponsePolicy.DARK_LUMA_THRESHOLD
         if (!com.homecam.core.response.ResponsePolicy.autoSpotlightEngages(settings.autoSpotlight, true, dark)) return
         if (!autoSpotlightOn) {
+            // Already lit by a person, who gets to say when it goes off.
+            if (flash.capture.torchOn) return
             flash.capture.setTorch(true)
             autoTorch = flash.capture
             autoSpotlightOn = true

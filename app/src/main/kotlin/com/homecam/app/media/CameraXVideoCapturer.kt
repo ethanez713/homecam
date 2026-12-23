@@ -61,7 +61,8 @@ class CameraXVideoCapturer(
      * unless the zoom-in lock asked this bind to keep the position the viewer left.
      */
     @Volatile private var userZoom: Float? = null
-    @Volatile private var torchOn = false
+    @Volatile var torchOn = false
+        private set
     @Volatile private var zoomLockEnabled = false
     @Volatile private var zoomOnBind: Float? = null
     @Volatile private var lowLight = false
