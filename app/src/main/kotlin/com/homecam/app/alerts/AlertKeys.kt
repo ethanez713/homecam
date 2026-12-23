@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import com.homecam.core.crypto.AlertCrypto
 import com.homecam.core.crypto.P256
+import com.homecam.core.storage.PrivateFile
 import java.io.File
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -28,7 +29,8 @@ import java.security.spec.PKCS8EncodedKeySpec
  */
 class AlertKeys(context: Context) {
 
-    private val softwareKeyFile = File(context.filesDir, "alert-agreement.key")
+    private val softwareKey = PrivateFile(File(context.filesDir, "alert-agreement.key"))
+    private val softwarePublicKey = PrivateFile(File(context.filesDir, "alert-agreement.key.pub"))
 
     private val keyPair: Pair<PrivateKey, ByteArray> by lazy { loadOrCreate() }
 
@@ -75,27 +77,19 @@ class AlertKeys(context: Context) {
     }
 
     private fun fromFile(): Pair<PrivateKey, ByteArray> {
-        val factory = KeyFactory.getInstance(P256.KEY_ALGORITHM)
-        if (softwareKeyFile.exists()) {
+        val stored = softwareKey.readOrNull()
+        val storedPublic = softwarePublicKey.readOrNull()
+        if (stored != null && storedPublic != null) {
             runCatching {
-                val key = factory.generatePrivate(PKCS8EncodedKeySpec(softwareKeyFile.readBytes()))
-                return key to publicFromPrivateFile()
-            }.onFailure { Log.w(TAG, "unreadable alert key; regenerating", it) }
+                KeyFactory.getInstance(P256.KEY_ALGORITHM).generatePrivate(PKCS8EncodedKeySpec(stored)) to storedPublic
+            }
+                .onSuccess { return it }
+                .onFailure { Log.w(TAG, "unreadable alert key; regenerating", it) }
         }
         val pair = AlertCrypto.generateAgreementKeyPair()
-        softwareKeyFile.writeBytes(pair.private.encoded)
-        File(softwareKeyFile.path + ".pub").writeBytes(pair.public.encoded)
-        harden(softwareKeyFile)
+        softwarePublicKey.write(pair.public.encoded)
+        softwareKey.write(pair.private.encoded)
         return pair.private to pair.public.encoded
-    }
-
-    private fun publicFromPrivateFile(): ByteArray = File(softwareKeyFile.path + ".pub").readBytes()
-
-    private fun harden(file: File) {
-        file.setReadable(false, false)
-        file.setReadable(true, true)
-        file.setWritable(false, false)
-        file.setWritable(true, true)
     }
 
     private companion object {

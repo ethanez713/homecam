@@ -2,14 +2,17 @@ package com.homecam.app.data
 
 import android.content.Context
 import com.homecam.core.media.AutoRotation
+import com.homecam.core.storage.PrivateFile
 import com.homecam.proto.RetentionPolicy
 import com.homecam.proto.Rotation
 import com.homecam.proto.SettingsSnapshot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -18,7 +21,7 @@ import java.io.File
  */
 class SettingsStore(private val context: Context) {
 
-    private val file = File(context.filesDir, "settings.pb")
+    private val file = PrivateFile(File(context.filesDir, "settings.pb"))
     private val mutex = Mutex()
     private val state = MutableStateFlow(read())
 
@@ -28,13 +31,13 @@ class SettingsStore(private val context: Context) {
 
     suspend fun update(edit: SettingsSnapshot.Builder.() -> Unit): SettingsSnapshot = mutex.withLock {
         val next = state.value.toBuilder().apply(edit).build()
-        file.writeBytes(next.toByteArray())
+        withContext(Dispatchers.IO) { file.write(next.toByteArray()) }
         state.value = next
         next
     }
 
     private fun read(): SettingsSnapshot {
-        val stored = runCatching { SettingsSnapshot.parseFrom(file.readBytes()) }.getOrNull()
+        val stored = file.readOrNull()?.let { runCatching { SettingsSnapshot.parseFrom(it) }.getOrNull() }
         if (stored != null && stored.hasRotation()) {
             clearLegacyOrientation()
             return stored
@@ -47,7 +50,7 @@ class SettingsStore(private val context: Context) {
             Rotation.newBuilder().setAuto(true).build()
         }
         val next = (stored?.toBuilder() ?: fresh()).setRotation(rotation).build()
-        if (stored != null || degrees != 0) file.writeBytes(next.toByteArray())
+        if (stored != null || degrees != 0) file.write(next.toByteArray())
         clearLegacyOrientation()
         return next
     }
