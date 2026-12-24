@@ -35,7 +35,7 @@ class CameraMediaSession(
     private val context: Context,
     private val config: Config,
     private val transport: Transport,
-) {
+) : LiveMedia {
     data class Config(val audio: Boolean = true)
 
     /** A lens in this session. [capture] is null while that lens is selected but not running. */
@@ -48,7 +48,7 @@ class CameraMediaSession(
         fun tearDown(reason: Bye.Reason, detail: String)
     }
 
-    val id: String = UUID.randomUUID().toString()
+    override val id: String = UUID.randomUUID().toString()
 
     private val factory = WebRtc.factory(context)
     private val commitment = DtlsCommitment()
@@ -380,7 +380,7 @@ class CameraMediaSession(
         )
     }
 
-    fun close() {
+    override fun close() {
         if (closed) return
         closed = true
         val closing = connection

@@ -4,6 +4,7 @@ import android.util.Log
 import com.homecam.app.AppGraph
 import com.homecam.app.camera.CameraNode
 import com.homecam.app.camera.CameraServices
+import com.homecam.app.camera.LiveViewer
 import com.homecam.app.camera.MediaController
 import com.homecam.app.camera.RuntimeStatusProvider
 import com.homecam.core.rpc.Controls
@@ -88,9 +89,9 @@ class SignalingServer(
      * single consumer coroutine so that handling stays in arrival order — a handshake
      * whose `auth` overtook its `hello` would fail for no reason.
      */
-    inner class PeerSession(val socket: WebSocket) {
+    inner class PeerSession(val socket: WebSocket) : LiveViewer {
         val id: String = UUID.randomUUID().toString()
-        val sourceIp: String = socket.remoteSocketAddress?.address?.hostAddress ?: "unknown"
+        override val sourceIp: String = socket.remoteSocketAddress?.address?.hostAddress ?: "unknown"
 
         val handshake = CameraHandshake(
             signer = graph.identity,
@@ -102,9 +103,11 @@ class SignalingServer(
 
         @Volatile var viewer: IdentityKey? = null
             private set
-        @Volatile var label: String = ""
+        @Volatile override var label: String = ""
             private set
         val authenticated: Boolean get() = viewer != null
+        override val fingerprint: String get() = viewer?.shortFingerprint.orEmpty()
+        override val connected: Boolean get() = socket.isOpen
 
         val openedAtMs: Long = System.currentTimeMillis()
 
@@ -132,7 +135,7 @@ class SignalingServer(
             if (socket.isOpen) runCatching { socket.send(message.toByteArray()) }
         }
 
-        fun sendBye(reason: Bye.Reason, detail: String = "") {
+        override fun sendBye(reason: Bye.Reason, detail: String) {
             send(
                 SignalMessage.newBuilder()
                     .setBye(Bye.newBuilder().setReason(reason).setDetail(detail))

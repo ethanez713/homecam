@@ -13,7 +13,6 @@ import com.homecam.app.net.MdnsAdvertiser
 import com.homecam.app.net.Signaling
 import com.homecam.app.net.SignalingServer
 import com.homecam.app.alerts.Alerts
-import com.homecam.app.data.AuditLog
 import com.homecam.app.data.ClipStore
 import com.homecam.app.detect.AudioDetectionPipeline
 import com.homecam.app.detect.DetectionPipeline
@@ -48,7 +47,6 @@ import com.homecam.proto.SessionConfig
 import com.homecam.proto.PrivacyMask
 import com.homecam.proto.RpcMessage
 import com.homecam.proto.SessionStatus
-import com.homecam.proto.SignalMessage
 import com.homecam.proto.ZoomInLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,8 +55,6 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -78,6 +74,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private lateinit var rotation: RotationControl
     private lateinit var zoomLock: ZoomLock
     private val recovery by lazy { CaptureRecovery(RecoveryHost(), lifecycleScope, SystemClock::elapsedRealtime) }
+    private lateinit var live: LiveView
     private lateinit var spotlight: Spotlight
     private lateinit var responses: ResponseActions
     private lateinit var binder: CameraBinder
@@ -105,22 +102,6 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private val captureLock = Any()
     /** What onCreate already applied, so the first settings replay is not a second change. */
     private var privacyApplied = false
-    /**
-     * At most one media session at a time, and the newest wins. A camera that answers
-     * "busy" when you pick up your own phone is a camera you stop trusting to be there;
-     * the displaced viewer gets SESSION_REPLACED, which says what happened.
-     */
-    private val liveLock = Mutex()
-    @Volatile private var live: LiveSession? = null
-    private var liveRequestWidth = 0
-    private var liveRequestHeight = 0
-
-    private class LiveSession(
-        val peer: SignalingServer.PeerSession,
-        val media: CameraMediaSession,
-        val startedAtMs: Long = System.currentTimeMillis(),
-    )
-
     override fun onCreate() {
         super.onCreate()
         val sirenInterrupted = Siren.recoverInterrupted(this)
@@ -150,6 +131,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         clips = ClipStore(this, graph.database.clips())
         detector = SharedObjectDetector(this)
         val quality = currentQuality()
+        live = LiveView(this, graph, LiveHost(), lifecycleScope)
         spotlight = Spotlight(
             lenses = ::pipelines,
             autoEnabled = { graph.settings.current.autoSpotlight },
@@ -192,11 +174,11 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 pipelines().forEach { it.detection.setThrottled(on) }
             },
             live = LiveSessionThrottle(
-                session = { live?.media },
+                session = { live.media },
                 format = { capture.format },
                 applyFormat = { next ->
                     capture.setFormat(next)
-                    applyLiveScale()
+                    live.applyScale()
                 },
             ),
             screen = screen,
@@ -294,7 +276,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         graph.diagnostics.stop("destroy")
         // Before the server stops, or the viewer only ever sees the socket drop.
         runBlocking {
-            withTimeoutOrNull(SHUTDOWN_GRACE_MS.toLong()) { endLive(Bye.Reason.CAMERA_DISABLED, "camera stopped") }
+            withTimeoutOrNull(SHUTDOWN_GRACE_MS.toLong()) { live.end(Bye.Reason.CAMERA_DISABLED, "camera stopped") }
         }
         mdns?.stop()
         hardware.stop()
@@ -321,7 +303,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             while (true) {
                 kotlinx.coroutines.delay(ROLLOVER_TICK_MS)
                 recorders().forEach { it.tick() }
-                powerSaving.tick(sceneIdle = live == null && recorders().none { it.eventInProgress })
+                powerSaving.tick(sceneIdle = live.media == null && recorders().none { it.eventInProgress })
                 statusFromPipeline()
                 if (ticks % HARDWARE_SAMPLE_EVERY_TICKS == 0) {
                     sampleHardware()
@@ -433,7 +415,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
         /** The mask processor, and every sink on it, survives this; only the capturer is new. */
         override suspend fun restartCapture() {
-            endLive(Bye.Reason.CAMERA_DISABLED, "restarting capture")
+            live.end(Bye.Reason.CAMERA_DISABLED, "restarting capture")
             synchronized(captureLock) {
                 if (privacyOn()) return
                 val settings = graph.settings.current
@@ -496,7 +478,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             graph.diagnostics.lensSwitch(primary.lensId, id, primary.capture.running)
             zoomLock.onLeaving(capture, primary.lensId)
         }
-        live?.media?.onPrimaryLens(id)
+        live.media?.onPrimaryLens(id)
         primary.lensId = id
         primary.recorder.lensId = id
         val entry = LensSource.lens(this, id) ?: return
@@ -584,13 +566,13 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 return
             }
             secondary = pipeline
-            live?.media?.onCaptureRunning(entry.id, pipeline.capture)
+            live.media?.onCaptureRunning(entry.id, pipeline.capture)
         }
     }
 
     private fun stopSecondary() {
         val stopping = secondary ?: return
-        live?.media?.onCaptureStopped(stopping.lensId)
+        live.media?.onCaptureStopped(stopping.lensId)
         spotlight.onLensStopping(stopping)
         stopping.stop()
         secondary = null
@@ -666,11 +648,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 ),
             )
         }
-        applyLiveScale()
-    }
-
-    private fun applyLiveScale() {
-        live?.media?.setLiveResolution(liveRequestWidth, liveRequestHeight)
+        live.applyScale()
     }
 
     private fun announceSecondary(on: Boolean, reason: String) {
@@ -791,7 +769,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 .map { it.microphone to it.soundDetection.enabled }
                 .distinctUntilChanged()
                 .collect { (microphone, _) ->
-                    live?.media?.setMicrophoneEnabled(microphone)
+                    live.media?.setMicrophoneEnabled(microphone)
                     audioDetection.sync()
                 }
         }
@@ -802,7 +780,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
      * so it need not poll the list. If nobody is live the id is simply found in the list.
      */
     private fun onManualRecordResult(written: com.homecam.app.media.ClipRecorder.Written) {
-        val peer = live?.peer ?: return
+        val peer = live.viewer ?: return
         graph.scope.launch {
             runCatching {
                 peer.rpc.notify(
@@ -821,121 +799,34 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     // ------------------------------------------------------- MediaController
 
-    override suspend fun startSession(connectionId: String, config: SessionConfig): SessionStatus {
-        val viewerFingerprint = liveLock.withLock { openLive(connectionId, config) }
-        return sessionStatus(viewerFingerprint)
-    }
+    override suspend fun startSession(connectionId: String, config: SessionConfig): SessionStatus =
+        live.open({ server?.connection(connectionId) }, config)
 
-    /** Holds [liveLock], so a session that privacy mode or a revoke must end is either refused here or visible to them. */
-    private suspend fun openLive(connectionId: String, config: SessionConfig): String {
-        refusePrivate()
-        val peer = server?.connection(connectionId) ?: throw IllegalStateException("the connection is gone")
-        val viewerFingerprint = peer.viewer?.shortFingerprint.orEmpty()
+    override suspend fun sessionStatus(viewerFingerprint: String): SessionStatus = live.status(viewerFingerprint)
 
-        // Re-checked and audited in one step with revoke: setup below takes long enough for a
-        // revoke to land in the middle, and a row written after it would claim a revoked viewer
-        // opened a session.
-        val admitted = node.admission.withLock {
-            val key = peer.viewer
-            if (key == null || !node.isAllowed(key)) return@withLock false
-            graph.audit.record(
-                AuditEvent.Kind.SESSION_OPENED,
-                viewerFingerprint = viewerFingerprint,
-                viewerLabel = peer.label,
-                sourceIp = peer.sourceIp,
-                detail = AuditLog.LIVE_VIDEO,
-            )
-            true
-        }
-        if (!admitted) throw IllegalStateException("viewer $viewerFingerprint is not admitted")
-
-        val previous = live
-        if (previous?.peer === peer) closeLive(Bye.Reason.HANGUP, "new lens set", previous)
-        else closeLive(Bye.Reason.SESSION_REPLACED, "replaced by $viewerFingerprint")
-
-        val opened = arrayOfNulls<LiveSession>(1)
-        val primaryId = LensSelections.primaryOf(graph.settings.current)
-        val secondaryId = validatedSecondary()?.id
-        val secondaryCapture = secondary?.takeIf { it.lensId == secondaryId }?.capture
-        val media = CameraMediaSession(
-            context = this,
-            config = CameraMediaSession.Config(
-                audio = config.audio && graph.settings.current.microphone,
-            ),
-            transport = object : CameraMediaSession.Transport {
-                override fun sendOffer(sdp: Sdp) =
-                    peer.send(SignalMessage.newBuilder().setOffer(sdp).build())
-
-                override fun sendCandidate(candidate: Candidate) =
-                    peer.send(SignalMessage.newBuilder().setCandidate(candidate).build())
-
-                override fun tearDown(reason: Bye.Reason, detail: String) {
-                    val mine = opened[0] ?: return
-                    graph.scope.launch { endLive(reason, detail, mine) }
-                }
-            },
-        )
-        val session = LiveSession(peer, media)
-        opened[0] = session
-        live = session
-        // A revoke during setup closed the socket before this session was visible to its teardown.
-        if (!peer.socket.isOpen) {
-            closeLive(Bye.Reason.REVOKED, "viewer gone during setup")
-            throw IllegalStateException("viewer $viewerFingerprint disconnected during setup")
-        }
-        media.start(
-            buildList {
-                add(CameraMediaSession.LensVideo(primaryId, capture))
-                if (secondaryId != null) add(CameraMediaSession.LensVideo(secondaryId, secondaryCapture))
-            },
-            throttle.bitrateCapBps,
-        )
-        graph.diagnostics.liveStart(media.id, listOfNotNull(primaryId, secondaryId))
-        logLiveStats(session)
-        throttle.onSessionOpen()
-        // A size is asked for per session; the last viewer's does not carry over.
-        liveRequestWidth = 0
-        liveRequestHeight = 0
-        applyLiveScale()
-        powerSaving.release(PowerSavingReason.VIEWER)
-        audioDetection.setLive(true)
-        showLive(peer.label)
-        alerts.onSessionStarted(peer.label, viewerFingerprint)
-        return viewerFingerprint
-    }
-
-    /** A frozen live picture is otherwise undiagnosable afterwards: was the camera sending? */
-    private fun logLiveStats(session: LiveSession) {
-        lifecycleScope.launch {
-            while (live === session) {
-                kotlinx.coroutines.delay(LIVE_STATS_EVERY_MS)
-                if (live !== session) break
-                session.media.stats { graph.diagnostics.liveStats(session.media.id, it) }
+    private inner class LiveHost : LiveView.Host {
+        override val primaryLensId get() = LensSelections.primaryOf(graph.settings.current)
+        override val primaryCapture get() = capture
+        override val secondary
+            get() = validatedSecondary()?.let { wanted ->
+                CameraMediaSession.LensVideo(wanted.id, this@CameraService.secondary?.takeIf { it.lensId == wanted.id }?.capture)
             }
+        override val bitrateCapBps get() = throttle.bitrateCapBps
+        override fun refusePrivate() = this@CameraService.refusePrivate()
+        override fun onStarted() = throttle.onSessionOpen()
+
+        override fun onWatching(viewer: SignalingServer.PeerSession) {
+            powerSaving.release(PowerSavingReason.VIEWER)
+            audioDetection.setLive(true)
+            showLive(viewer.label)
+            alerts.onSessionStarted(viewer.label, viewer.fingerprint)
         }
-    }
 
-    override suspend fun sessionStatus(viewerFingerprint: String): SessionStatus {
-        val current = live?.takeIf { it.peer.viewer?.shortFingerprint == viewerFingerprint }
-            ?: return SessionStatus.getDefaultInstance()
-
-        val stats = kotlinx.coroutines.withTimeoutOrNull(STATS_TIMEOUT_MS) {
-            kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-                current.media.stats { continuation.resume(it) { _, _, _ -> } }
-            }
-        } ?: CameraMediaSession.Stats()
-
-        return SessionStatus.newBuilder()
-            .setSessionId(current.media.id)
-            .setActive(true)
-            .setStartedAtMs(current.startedAtMs)
-            .setVideoWidth(stats.width.takeIf { it > 0 } ?: capture.format.width)
-            .setVideoHeight(stats.height.takeIf { it > 0 } ?: capture.format.height)
-            .setBitrateKbps(stats.bitrateKbps)
-            .setRttMs(stats.rttMs)
-            .setPacketsLost(stats.packetsLost)
-            .setOrientationDegrees(capture.orientationDegrees)
-            .build()
+        override fun onEnded() {
+            if (::throttle.isInitialized) throttle.onSessionClose()
+            audioDetection.setLive(false)
+            showLive(null)
+        }
     }
 
     override fun setTorch(on: Boolean) = spotlight.setTorch(on)
@@ -985,19 +876,13 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     }
 
     override fun setLiveLenses(shown: List<String>) {
-        live?.media?.setShown(shown)
+        live.media?.setShown(shown)
     }
 
     override fun setPushToTalk(active: Boolean) = Unit
 
-    override suspend fun setResolution(resolution: com.homecam.proto.Resolution): SessionStatus {
-        // The viewer's resolution scales the live sender only. The recording keeps the
-        // capture's encoder and bitrate (D6); height 0 asks for that capture size.
-        liveRequestWidth = resolution.width
-        liveRequestHeight = resolution.height
-        applyLiveScale()
-        return sessionStatus(live?.peer?.viewer?.shortFingerprint.orEmpty())
-    }
+    override suspend fun setResolution(resolution: com.homecam.proto.Resolution): SessionStatus =
+        live.setResolution(resolution)
 
     override fun setOrientation(degrees: Int) = rotation.setByHand(degrees)
 
@@ -1068,19 +953,13 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     override fun onOffer(session: SignalingServer.PeerSession, sdp: Sdp) = Unit
 
-    override fun onAnswer(session: SignalingServer.PeerSession, sdp: Sdp) {
-        live?.takeIf { it.peer === session }?.media?.onAnswer(sdp)
-    }
+    override fun onAnswer(session: SignalingServer.PeerSession, sdp: Sdp) = live.onAnswer(session, sdp)
 
-    override fun onCandidate(session: SignalingServer.PeerSession, candidate: Candidate) {
-        live?.takeIf { it.peer === session }?.media?.onCandidate(candidate)
-    }
+    override fun onCandidate(session: SignalingServer.PeerSession, candidate: Candidate) =
+        live.onCandidate(session, candidate)
 
-    override fun onClosed(session: SignalingServer.PeerSession, reason: Bye.Reason) {
-        graph.scope.launch {
-            liveLock.withLock { if (live?.peer === session) closeLive(reason, "connection closed") }
-        }
-    }
+    override fun onClosed(session: SignalingServer.PeerSession, reason: Bye.Reason) =
+        live.onConnectionClosed(session, reason)
 
     private fun privacyOn(): Boolean = ::graph.isInitialized && graph.settings.current.privacyMode
 
@@ -1104,7 +983,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     private suspend fun enterPrivacy() {
         if (!::primary.isInitialized) return
-        endLive(Bye.Reason.CAMERA_DISABLED, PRIVACY_DETAIL)
+        live.end(Bye.Reason.CAMERA_DISABLED, PRIVACY_DETAIL)
         synchronized(captureLock) {
             pipelines().forEach { quiesce(it) }
         }
@@ -1157,49 +1036,12 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     fun deliveredFrames(): Long =
         if (::primary.isInitialized) pipelines().sumOf { it.capture.frameCount } else 0L
 
-    private suspend fun endLive(reason: Bye.Reason, detail: String, expected: LiveSession? = null) =
-        liveLock.withLock { closeLive(reason, detail, expected) }
-
-    /** Ends [expected], or whichever session is live when none is named. The caller holds [liveLock]. */
-    private suspend fun closeLive(reason: Bye.Reason, detail: String, expected: LiveSession? = null) {
-        val ending = expected ?: live ?: return
-        if (live !== ending) return
-        live = null
-        graph.diagnostics.liveEnd(ending.media.id, reason.name, detail, System.currentTimeMillis() - ending.startedAtMs)
-        ending.media.close()
-        if (::throttle.isInitialized) throttle.onSessionClose()
-        audioDetection.setLive(false)
-        showLive(null)
-        if (reason == Bye.Reason.FINGERPRINT_MISMATCH) {
-            // §2.5 says this one is not just a teardown: it is an event the owner is
-            // told about, because it means something got between the two devices.
-            graph.audit.record(
-                AuditEvent.Kind.FINGERPRINT_MISMATCH,
-                viewerFingerprint = ending.peer.viewer?.shortFingerprint.orEmpty(),
-                viewerLabel = ending.peer.label,
-                sourceIp = ending.peer.sourceIp,
-                detail = detail,
-            )
-        }
-        // Whenever the camera rather than the viewer ended it, the viewer is told why.
-        if (reason != Bye.Reason.HANGUP) ending.peer.sendBye(reason, detail)
-        graph.audit.record(
-            AuditEvent.Kind.SESSION_CLOSED,
-            viewerFingerprint = ending.peer.viewer?.shortFingerprint.orEmpty(),
-            viewerLabel = ending.peer.label,
-            sourceIp = ending.peer.sourceIp,
-            detail = "${(System.currentTimeMillis() - ending.startedAtMs) / 1000}s · $detail",
-        )
-    }
-
     companion object {
         private const val TAG = "CameraService"
         private const val ROLLOVER_TICK_MS = 2_000L
 
         // 15 ticks of 2 s: a reading every 30 s is plenty for a trend measured in minutes.
         private const val HARDWARE_SAMPLE_EVERY_TICKS = 15
-        private const val STATS_TIMEOUT_MS = 2_000L
-        private const val LIVE_STATS_EVERY_MS = 3_000L
         private const val SHUTDOWN_GRACE_MS = 1_000
         private const val SERVER_RETRY_MS = 5_000L
         private const val ACTION_RESUME_CAPTURE = "com.homecam.app.camera.RESUME_CAPTURE"
