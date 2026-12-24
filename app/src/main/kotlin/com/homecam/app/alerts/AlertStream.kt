@@ -18,7 +18,7 @@ import java.net.URL
 class AlertStream(
     private val topicUrl: String,
     private val silenceMs: Int = SILENCE_MS,
-    private val onLine: (String) -> String?,
+    private val onLine: suspend (String) -> String?,
 ) {
     private var lastId: String? = null
 
@@ -37,9 +37,11 @@ class AlertStream(
                 throw IOException("the push server answered ${connection.responseCode}")
             }
             onConnected()
-            connection.inputStream.bufferedReader().forEachLine { line ->
-                ensureActive()
-                if (line.isNotBlank()) onLine(line)?.takeIf(ID::matches)?.let { lastId = it }
+            connection.inputStream.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    ensureActive()
+                    if (line.isNotBlank()) onLine(line)?.takeIf(ID::matches)?.let { lastId = it }
+                }
             }
         } catch (e: IOException) {
             ensureActive()

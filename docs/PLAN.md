@@ -167,7 +167,8 @@ Surfaced in three places, because a log nobody looks at is not a control:
   This is a deliberate decision, not an omission.
 - **Push alerts carry ciphertext.** The camera encrypts `{event type, timestamp, clip id,
   thumbnail}` to the viewer's public key and posts the ciphertext to a random-topic
-  push endpoint. The push provider sees opaque bytes and a topic name, never a thumbnail
+  push endpoint, signed inside the ciphertext so the viewer knows which camera wrote it. The
+  push provider sees opaque bytes and a topic name, never a thumbnail
   of your living room. Falls back to a **content-free** "check your camera" ping if
   encryption or delivery fails.
 - **Privacy masks**: regions blanked *in the encoded frame* before it reaches the encoder,

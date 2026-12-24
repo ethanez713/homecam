@@ -85,6 +85,8 @@ class ViewerNode(private val graph: AppGraph) {
                 lastSeenMs = System.currentTimeMillis(),
             )
         )
+        // Pairing again is how a camera that went back to a build without signing is heard again.
+        AlertPreferences.setCameraSigns(graph.app, camera.shortFingerprint, false)
         graph.audit.record(
             AuditEvent.Kind.PAIRING_COMPLETED,
             viewerFingerprint = camera.shortFingerprint,
@@ -95,6 +97,7 @@ class ViewerNode(private val graph: AppGraph) {
 
     suspend fun forget(fingerprint: String) {
         cameras.delete(fingerprint)
+        AlertPreferences.setCameraSigns(graph.app, fingerprint, false)
         graph.audit.record(AuditEvent.Kind.VIEWER_REVOKED, viewerFingerprint = fingerprint)
     }
 

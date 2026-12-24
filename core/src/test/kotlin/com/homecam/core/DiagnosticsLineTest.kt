@@ -37,6 +37,14 @@ class DiagnosticsLineTest {
     }
 
     @Test
+    fun `a refused alert says why`() {
+        assertEquals(
+            """{"ts":10,"run":"ab12cd34","event":"alert","repeat":false,"kind":"ping","idle":false,"refused":"unsigned"}""",
+            DiagnosticsLines.alert(10, "ab12cd34", null, false, AlertKind.PING, false, refused = "unsigned"),
+        )
+    }
+
+    @Test
     fun `delay is measured from the server clock in seconds`() {
         assertEquals(2_500L, DiagnosticsLines.delayMs(serverTimeSeconds = 10, nowMs = 12_500))
         assertEquals(0L, DiagnosticsLines.delayMs(serverTimeSeconds = 10, nowMs = 10_000))

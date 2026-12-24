@@ -408,3 +408,21 @@ lenses watch different places. Sound, manual clips and continuous mode drive eve
 shared between the lenses. The second lens is the first thing heat or a recording cap drops
 (`HealthState.secondaryAllowed`). One `CameraBinder` owns the camera provider: a capturer that
 calls `unbindAll` itself takes the other lens's camera down with it.
+
+## D22 — The camera signs its alerts, and a viewer holds a camera to it once it has
+
+Sealing an alert takes only the viewer's public key, so an alert that opens says nothing about who
+wrote it. The camera therefore signs each one with its identity key, the key the viewer pinned at
+pairing (`AlertSignature`). The signature is bound to the viewer's alert key and separated by
+domain from the handshake's signatures. It sits inside the sealed body, so the push provider
+cannot tell a signed alert from an unsigned one.
+
+It is an ordinary field that an older viewer skips, and it covers the bytes before it rather than
+a list of fields, so either end can be the newer one. A viewer accepts an unsigned alert from a
+paired camera only until that camera's first signed one. Pairing the camera again starts that over,
+which is what to do after moving a camera back to a build that does not sign.
+
+A refused alert shows the same "Check your camera" as a body that does not open, never what it
+claimed, and `refused` on the `alert` line in `viewer.jsonl` says why. Do not make refusal silent:
+a missed alert costs more than a nudge. For the same reason a camera that cannot sign sends the
+content-free ping, not an unsigned alert.

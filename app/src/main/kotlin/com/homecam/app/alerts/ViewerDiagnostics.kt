@@ -21,8 +21,8 @@ class ViewerDiagnostics(
     }
     val run: String = DiagnosticsLines.newRunId()
 
-    fun alert(delayMs: Long?, repeat: Boolean, kind: AlertKind, idle: Boolean) {
-        log.append(DiagnosticsLines.alert(System.currentTimeMillis(), run, delayMs, repeat, kind, idle))
+    fun alert(delayMs: Long?, repeat: Boolean, kind: AlertKind, idle: Boolean, refused: String?) {
+        log.append(DiagnosticsLines.alert(System.currentTimeMillis(), run, delayMs, repeat, kind, idle, refused))
     }
 
     fun streamDrop(backoffMs: Long) {

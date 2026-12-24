@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
  */
 class Alerts(private val graph: AppGraph) {
 
-    private val publisher = AlertPublisher()
+    private val publisher = AlertPublisher(graph.identity)
     private val detectionBatch = DetectionAlertBatch()
     private val healthPolicy = HealthAlertPolicy()
 

@@ -41,12 +41,22 @@ object DiagnosticsLines {
         else -> AlertKind.DETECTION
     }
 
-    fun alert(ts: Long, run: String, delayMs: Long?, repeat: Boolean, kind: AlertKind, idle: Boolean): String =
+    /** [refused] is why an alert that opened was not shown, and is omitted for every other one. */
+    fun alert(
+        ts: Long,
+        run: String,
+        delayMs: Long?,
+        repeat: Boolean,
+        kind: AlertKind,
+        idle: Boolean,
+        refused: String? = null,
+    ): String =
         line(ts, run, "alert", buildList {
             if (delayMs != null) add("delay_ms" to delayMs)
             add("repeat" to repeat)
             add("kind" to kind.wire)
             add("idle" to idle)
+            if (refused != null) add("refused" to refused)
         })
 
     fun streamDrop(ts: Long, run: String, backoffMs: Long): String =

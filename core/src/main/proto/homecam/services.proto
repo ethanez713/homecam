@@ -499,6 +499,9 @@ message AlertPayload {
   bytes thumbnail_jpeg = 6;
   // Independent signals coincided (AlertUrgency); the viewer surfaces it louder.
   bool urgent = 7;
+  // The camera's proof that it wrote every byte before this field (AlertSignature). New fields
+  // take a number below this one: a reader drops whatever follows the signature.
+  bytes signature = 14;
   // Zeros that bring the serialised message to a size bucket, so the push provider sees a
   // handful of body sizes instead of one per alert. Readers ignore it.
   bytes padding = 15;
