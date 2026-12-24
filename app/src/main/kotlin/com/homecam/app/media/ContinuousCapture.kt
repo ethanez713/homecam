@@ -32,7 +32,7 @@ open class ContinuousCapture(
     private val lifecycleOwner: LifecycleOwner,
     private val binder: CameraBinder = CameraBinder(context, lifecycleOwner),
     private val bindFirst: Boolean = false,
-) {
+) : ZoomableCapture {
     data class Format(val width: Int, val height: Int, val framerate: Int)
 
     private val factory = WebRtc.factory(context)
@@ -193,7 +193,7 @@ open class ContinuousCapture(
         capturer?.setThermalThrottle(on)
     }
 
-    fun setZoom(ratio: Float) {
+    override fun setZoom(ratio: Float) {
         val position = ratio.coerceIn(0f, 1f)
         if (zoomLockEnabled) zoomOnBind = position
         capturer?.let {
@@ -206,7 +206,7 @@ open class ContinuousCapture(
      * [ratio] is restored on every bind while [enabled]. A restart builds a new capturer,
      * so the request is kept here and handed over before that capturer opens.
      */
-    fun setZoomLock(enabled: Boolean, ratio: Float?) {
+    override fun setZoomLock(enabled: Boolean, ratio: Float?) {
         zoomLockEnabled = enabled
         zoomOnBind = if (enabled) ratio?.coerceIn(0f, 1f) else null
         capturer?.setZoomLock(zoomLockEnabled, zoomOnBind)
@@ -227,7 +227,7 @@ open class ContinuousCapture(
         capturer?.setFocus(x, y, auto, orientationDegrees)
     }
 
-    fun zoomPosition(): Float? = capturer?.zoomPosition() ?: zoomOnBind
+    override fun zoomPosition(): Float? = capturer?.zoomPosition() ?: zoomOnBind
 
     fun linearZoom(): Float? = capturer?.linearZoom()
 

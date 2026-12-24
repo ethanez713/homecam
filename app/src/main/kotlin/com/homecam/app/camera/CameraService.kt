@@ -49,6 +49,7 @@ import com.homecam.proto.PrivacyMask
 import com.homecam.proto.RpcMessage
 import com.homecam.proto.SessionStatus
 import com.homecam.proto.SignalMessage
+import com.homecam.proto.ZoomInLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,8 +62,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Keeps the camera alive across days: the signaling server, the mDNS advertisement and
@@ -78,6 +77,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private var mdns: MdnsAdvertiser? = null
     private lateinit var notifications: CameraNotifications
     private lateinit var rotation: RotationControl
+    private lateinit var zoomLock: ZoomLock
     private lateinit var binder: CameraBinder
     private lateinit var clips: ClipStore
     private lateinit var detector: SharedObjectDetector
@@ -109,10 +109,6 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     @Volatile private var lastReminderMs = 0L
     private val watchdog = CaptureWatchdog()
     private val captureLock = Any()
-    /** Slider positions kept while the zoom-in lock is on. Seeded from settings, updated before the file write. */
-    private val zoomMemory = ConcurrentHashMap<String, Float>()
-    private val zoomPersistGeneration = AtomicLong()
-    private var zoomLockWasEnabled = false
     /** What onCreate already applied, so the first settings replay is not a second change. */
     private var privacyApplied = false
     private var lastResumeAtMs: Long? = null
@@ -161,8 +157,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         clips = ClipStore(this, graph.database.clips())
         detector = SharedObjectDetector(this)
         val quality = currentQuality()
-        rememberStoredZooms()
-        zoomLockWasEnabled = graph.settings.current.zoomInLock.enabled
+        zoomLock = ZoomLock(setting = { graph.settings.current.zoomInLock }, store = ::storeZoomLock)
         primary = openPipeline(
             lensId = LensSelections.primaryOf(graph.settings.current),
             lens = selectedLens(),
@@ -549,16 +544,14 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private fun applyPrimaryLens(id: String) {
         if (primary.lensId != id) {
             graph.diagnostics.lensSwitch(primary.lensId, id, primary.capture.running)
-            if (graph.settings.current.zoomInLock.enabled) {
-                capture.zoomPosition()?.let { zoomMemory[primary.lensId] = it }
-            }
+            zoomLock.onLeaving(capture, primary.lensId)
         }
         live?.media?.onPrimaryLens(id)
         primary.lensId = id
         primary.recorder.lensId = id
         val entry = LensSource.lens(this, id) ?: return
         primary.lens = entry
-        applyZoomLock(primary.capture, id)
+        zoomLock.applyTo(primary.capture, id)
         primary.capture.setLens(entry) { LensRegions.maskFor(graph.settings.current, id) }
         rotation.onPrimaryLensChanged()
     }
@@ -765,7 +758,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         val inherit = ::primary.isInitialized
         pipeCapture.setOrientation(rotation.degreesFor(lens?.front == true))
         pipeCapture.setOsd(graph.settings.current.osd, graph.settings.current.alias)
-        applyZoomLock(pipeCapture, lensId)
+        zoomLock.applyTo(pipeCapture, lensId)
         if (!inherit) pipeCapture.setLowLight(graph.settings.current.lowLight)
         if (inherit) {
             pipeCapture.setPowerSaving(powerSaving.isEngaged)
@@ -1005,46 +998,15 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         capture.setTorch(on)
     }
 
-    override fun setZoom(ratio: Float) {
-        val position = ratio.coerceIn(0f, 1f)
-        if (::primary.isInitialized && graph.settings.current.zoomInLock.enabled) {
-            zoomMemory[primary.lensId] = position
-            capture.setZoomLock(true, position)
-            persistZoom(primary.lensId, position)
-        }
-        capture.setZoom(position)
-    }
+    override fun setZoom(ratio: Float) = zoomLock.setZoom(capture, primary.lensId, ratio)
 
     override fun setFocus(x: Float, y: Float, auto: Boolean) {
         if (::primary.isInitialized) capture.setFocus(x, y, auto)
     }
 
-    private fun rememberStoredZooms() {
-        graph.settings.current.zoomInLock.zoomByLensMap.forEach { (id, ratio) ->
-            zoomMemory.putIfAbsent(id, ratio.coerceIn(0f, 1f))
-        }
-    }
-
-    private fun lockedZoom(lensId: String): Float? {
-        if (!graph.settings.current.zoomInLock.enabled) return null
-        return zoomMemory[lensId] ?: graph.settings.current.zoomInLock.zoomByLensMap[lensId]?.coerceIn(0f, 1f)
-    }
-
-    private fun applyZoomLock(target: ContinuousCapture, lensId: String) {
-        val enabled = graph.settings.current.zoomInLock.enabled
-        target.setZoomLock(enabled, if (enabled) lockedZoom(lensId) else null)
-    }
-
-    /** A newer zoom increments the generation, so a slow write cannot put an older one back. */
-    private fun persistZoom(lensId: String, position: Float) {
-        val generation = zoomPersistGeneration.incrementAndGet()
+    private fun storeZoomLock(edit: (ZoomInLock) -> ZoomInLock?) {
         graph.scope.launch {
-            graph.settings.update {
-                if (generation != zoomPersistGeneration.get()) return@update
-                val current = zoomInLock
-                if (!current.enabled || current.zoomByLensMap[lensId] == position) return@update
-                setZoomInLock(current.toBuilder().putZoomByLens(lensId, position).build())
-            }
+            graph.settings.update { edit(zoomInLock)?.let(::setZoomInLock) }
         }
     }
 
@@ -1053,21 +1015,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             graph.settings.settings
                 .map { it.zoomInLock.enabled }
                 .distinctUntilChanged()
-                .collect { enabled ->
-                    val turningOn = enabled && !zoomLockWasEnabled
-                    zoomLockWasEnabled = enabled
-                    rememberStoredZooms()
-                    if (turningOn && ::primary.isInitialized) {
-                        capture.zoomPosition()?.let { position ->
-                            zoomMemory[primary.lensId] = position
-                            persistZoom(primary.lensId, position)
-                        }
-                    }
-                    if (::primary.isInitialized) {
-                        applyZoomLock(capture, primary.lensId)
-                        secondary?.let { applyZoomLock(it.capture, it.lensId) }
-                    }
-                }
+                .collect { enabled -> zoomLock.onSetting(enabled, pipelines().map { it.capture to it.lensId }) }
         }
     }
 
