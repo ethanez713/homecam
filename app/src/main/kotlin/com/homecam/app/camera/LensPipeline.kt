@@ -12,7 +12,11 @@ class LensPipeline(
     val detection: DetectionPipeline,
     var lens: LensEntry?,
     private val onDetach: () -> Unit,
-) {
+) : TurnableLens {
+    override val front: Boolean get() = lens?.front == true
+    override val orientationDegrees: Int get() = capture.orientationDegrees
+    override fun setOrientation(degrees: Int) = capture.setOrientation(degrees)
+
     fun stop() {
         capture.removeSink(detection)
         capture.stop()
