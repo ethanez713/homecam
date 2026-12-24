@@ -16,9 +16,6 @@ import com.homecam.app.alerts.Alerts
 import com.homecam.app.data.ClipStore
 import com.homecam.app.detect.AudioDetectionPipeline
 import com.homecam.app.detect.DetectionPipeline
-import com.homecam.app.detect.SharedObjectDetector
-import com.homecam.app.media.CameraBinder
-import com.homecam.app.media.CameraMediaSession
 import com.homecam.app.media.CameraXVideoCapturer
 import com.homecam.app.media.ClipRecorder
 import com.homecam.app.media.ContinuousCapture
@@ -26,8 +23,6 @@ import com.homecam.app.media.WebRtc
 import com.homecam.core.diagnostics.PowerSavingReason
 import com.homecam.core.media.CaptureQuality
 import com.homecam.core.health.Axis
-import com.homecam.core.lens.LensEntry
-import com.homecam.core.lens.LensRegions
 import com.homecam.core.lens.LensSelections
 import com.homecam.core.media.PowerSaving
 import com.homecam.core.health.HealthProtocol
@@ -38,7 +33,6 @@ import com.homecam.core.health.RecordingTimer
 import com.homecam.core.rpc.Controls
 import com.homecam.core.rpc.RpcException
 import com.homecam.proto.AuditEvent
-import com.homecam.proto.QualityTier
 import com.homecam.proto.RpcError
 import com.homecam.proto.Bye
 import com.homecam.proto.Candidate
@@ -77,31 +71,20 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private lateinit var live: LiveView
     private lateinit var spotlight: Spotlight
     private lateinit var responses: ResponseActions
-    private lateinit var binder: CameraBinder
     private lateinit var clips: ClipStore
-    private lateinit var detector: SharedObjectDetector
-    private lateinit var primary: LensPipeline
-    private val capture: ContinuousCapture get() = primary.capture
-    private val recorder: Recorder get() = primary.recorder
-    private val detection: DetectionPipeline get() = primary.detection
-    @Volatile private var secondary: LensPipeline? = null
+    private lateinit var lenses: LensPipelines
     private lateinit var powerSaving: PowerSaving
     private lateinit var hardware: HardwareMonitor
     private lateinit var tailnet: TailnetMonitor
     private lateinit var audioDetection: AudioDetectionPipeline
     private val screen = ScreenDimmer().also { ScreenDimmer.attach(it) }
     private lateinit var throttle: ThermalThrottle
-    private var captureThrottled = false
-    private var detectorThrottled = false
     private lateinit var alerts: Alerts
     private val siren by lazy { Siren(this) }
-    private var secondaryAnnounced: Boolean? = null
-    /** The HAL refused this pair. Health must not start it again until the selection changes. */
-    private var secondaryBindFailed = false
     @Volatile private var secondaryPaused = false
-    private val captureLock = Any()
     /** What onCreate already applied, so the first settings replay is not a second change. */
     private var privacyApplied = false
+
     override fun onCreate() {
         super.onCreate()
         val sirenInterrupted = Siren.recoverInterrupted(this)
@@ -110,7 +93,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         privacyApplied = graph.settings.current.privacyMode
         rotation = RotationControl(
             setting = { graph.settings.current.rotation },
-            lenses = ::pipelines,
+            lenses = { lenses.all },
             sensor = PhoneAngleSensor(this),
             log = graph.diagnostics::rotation,
         )
@@ -127,13 +110,10 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             notifications.showPaused()
         }
 
-        binder = CameraBinder(this, this).also { it.onConcurrentBindFailed = ::onConcurrentBindFailed }
         clips = ClipStore(this, graph.database.clips())
-        detector = SharedObjectDetector(this)
-        val quality = currentQuality()
         live = LiveView(this, graph, LiveHost(), lifecycleScope)
         spotlight = Spotlight(
-            lenses = ::pipelines,
+            lenses = { lenses.all },
             autoEnabled = { graph.settings.current.autoSpotlight },
             phoneHasFlash = { packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) },
             record = ::recordResponseAction,
@@ -150,34 +130,22 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             remind = { notifications.showDetectionReminder() },
         )
         zoomLock = ZoomLock(setting = { graph.settings.current.zoomInLock }, store = ::storeZoomLock)
-        primary = openPipeline(
-            lensId = LensSelections.primaryOf(graph.settings.current),
-            lens = selectedLens(),
-            reportManual = true,
-            format = formatOf(quality),
-            recorderConfig = configOf(quality),
-            startCapture = !privacyApplied,
-        )
+        lenses = LensPipelines(this, graph, clips, rotation, zoomLock, spotlight, LensHost())
+        lenses.openPrimary(startCapture = !privacyApplied)
         powerSaving = PowerSaving(
             setSaving = { saving ->
-                captures().fold(false) { changed, each -> each.setPowerSaving(saving) || changed }
+                lenses.captures.fold(false) { changed, each -> each.setPowerSaving(saving) || changed }
             },
             log = { engaged, reason -> graph.diagnostics.powerSaving(engaged, reason) },
         ).also { it.setEnabled(autoPowerSavingEnabled()) }
         throttle = ThermalThrottle(
-            setCaptureThrottled = { on ->
-                captureThrottled = on
-                captures().forEach { it.setThermalThrottle(on) }
-            },
-            setDetectorThrottled = { on ->
-                detectorThrottled = on
-                pipelines().forEach { it.detection.setThrottled(on) }
-            },
+            setCaptureThrottled = lenses::setCaptureThrottled,
+            setDetectorThrottled = lenses::setDetectorThrottled,
             live = LiveSessionThrottle(
                 session = { live.media },
-                format = { capture.format },
+                format = { lenses.primary.capture.format },
                 applyFormat = { next ->
-                    capture.setFormat(next)
+                    lenses.primary.capture.setFormat(next)
                     live.applyScale()
                 },
             ),
@@ -198,7 +166,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             settings = { graph.settings.current },
             onEvent = { category, levelDb, push ->
                 val now = System.currentTimeMillis()
-                recorders().forEach { it.onSoundEvent(category, now) }
+                lenses.recorders.forEach { it.onSoundEvent(category, now) }
                 if (push) alerts.onDetection(listOf(category), clipId = "", thumbnailJpeg = null)
                 graph.diagnostics.soundEvent(category, levelDb)
             },
@@ -282,8 +250,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         hardware.stop()
         WebRtc.capturedAudio = null
         audioDetection.close()
-        secondary?.let { stopSecondary() }
-        if (::primary.isInitialized) primary.stop()
+        lenses.close()
         runCatching { server?.stop(SHUTDOWN_GRACE_MS) }
             .onFailure { Log.w(TAG, "signaling server did not stop cleanly", it) }
         graph.scope.launch { graph.audit.record(AuditEvent.Kind.CAMERA_STOPPED) }
@@ -302,8 +269,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             var ticks = 0
             while (true) {
                 kotlinx.coroutines.delay(ROLLOVER_TICK_MS)
-                recorders().forEach { it.tick() }
-                powerSaving.tick(sceneIdle = live.media == null && recorders().none { it.eventInProgress })
+                lenses.recorders.forEach { it.tick() }
+                powerSaving.tick(sceneIdle = live.media == null && lenses.recorders.none { it.eventInProgress })
                 statusFromPipeline()
                 if (ticks % HARDWARE_SAMPLE_EVERY_TICKS == 0) {
                     sampleHardware()
@@ -327,7 +294,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             val clipBytes = graph.database.clips().all().sumOf { it.sizeBytes }
             graph.diagnostics.heartbeat(
                 status = server?.statusProvider?.snapshot(clipBytes) ?: return@launch,
-                recording = recorders().any { it.recording },
+                recording = lenses.recorders.any { it.recording },
                 mode = graph.settings.current.recordingMode.name,
                 batteryPausePct = HealthProtocol.configOf(graph.settings.current).batteryPausePercent,
                 chargeCounterUah = hardware.chargeCounterUah,
@@ -340,7 +307,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         Axis.entries.filter { previous.level(it) != current.level(it) }.forEach {
             graph.diagnostics.healthState(it, previous.level(it), current.level(it), reading, current, batteryPausePct)
         }
-        if (previous.cap != current.cap) recorders().forEach { it.setCap(current.cap) }
+        if (previous.cap != current.cap) lenses.recorders.forEach { it.setCap(current.cap) }
         if (::alerts.isInitialized) alerts.onHealth(current, previous)
         if (previous.cap != current.cap || previous.capReason != current.capReason) {
             val requested = graph.settings.current.recordingMode
@@ -353,7 +320,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         val secondaryAllowanceChanged = previous.secondaryAllowed != current.secondaryAllowed
         lifecycleScope.launch {
             throttle.onHealth(current, reading)
-            if (secondaryAllowanceChanged) reconcileSecondary("health")
+            if (secondaryAllowanceChanged) lenses.reconcileSecond(SecondLens.HEALTH)
         }
     }
 
@@ -387,7 +354,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     }
 
     private fun statusFromPipeline() {
-        server?.statusProvider?.detectorFps = detection.framesPerSecond
+        server?.statusProvider?.detectorFps = lenses.primary.detection.framesPerSecond
     }
 
     private fun watchFrames() {
@@ -398,7 +365,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private inner class RecoveryHost : CaptureRecovery.Host {
         override val privacyOn get() = privacyOn()
         override val feed
-            get() = pipelines().firstOrNull()?.capture?.let {
+            get() = lenses.all.firstOrNull()?.capture?.let {
                 CaptureRecovery.Feed(it.running, it.frameCount, it.lastCameraErrorCode)
             }
 
@@ -413,20 +380,9 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         override fun cancelPaused() = notifications.cancelPaused()
         override fun enterForeground() = notifications.enterForeground(liveViewer.value)
 
-        /** The mask processor, and every sink on it, survives this; only the capturer is new. */
         override suspend fun restartCapture() {
             live.end(Bye.Reason.CAMERA_DISABLED, "restarting capture")
-            synchronized(captureLock) {
-                if (privacyOn()) return
-                val settings = graph.settings.current
-                pipelines().forEach { pipeline ->
-                    pipeline.capture.stop()
-                    pipeline.capture.start(
-                        mask = LensRegions.maskFor(settings, pipeline.lensId),
-                        lens = pipeline.lens,
-                    )
-                }
-            }
+            lenses.restart()
         }
 
         override fun logBlind(errorCode: Int?) =
@@ -443,7 +399,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private fun observeArming() {
         lifecycleScope.launch {
             graph.settings.settings.map { it.armed }.distinctUntilChanged().collect { armed ->
-                recorders().forEach { it.setArmed(armed) }
+                lenses.recorders.forEach { it.setArmed(armed) }
             }
         }
     }
@@ -454,12 +410,10 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 .map { it.osd to it.alias }
                 .distinctUntilChanged()
                 .collect { (enabled, alias) ->
-                    captures().forEach { it.setOsd(enabled, alias) }
+                    lenses.captures.forEach { it.setOsd(enabled, alias) }
                 }
         }
     }
-
-    private fun selectedLens(): LensEntry? = LensSource.lens(this, LensSelections.primaryOf(graph.settings.current))
 
     private fun observeLens() {
         lifecycleScope.launch {
@@ -467,146 +421,11 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 .map { LensSelections.primaryOf(it) to it.lens.secondaryList.toList() }
                 .distinctUntilChanged()
                 .collect { (primaryId, _) ->
-                    applyPrimaryLens(primaryId)
-                    reconcileSecondary("selection")
+                    lenses.selectPrimary(primaryId)
+                    lenses.reconcileSecond(SecondLens.SELECTION)
                 }
         }
     }
-
-    private fun applyPrimaryLens(id: String) {
-        if (primary.lensId != id) {
-            graph.diagnostics.lensSwitch(primary.lensId, id, primary.capture.running)
-            zoomLock.onLeaving(capture, primary.lensId)
-        }
-        live.media?.onPrimaryLens(id)
-        primary.lensId = id
-        primary.recorder.lensId = id
-        val entry = LensSource.lens(this, id) ?: return
-        primary.lens = entry
-        zoomLock.applyTo(primary.capture, id)
-        primary.capture.setLens(entry) { LensRegions.maskFor(graph.settings.current, id) }
-        rotation.onPrimaryLensChanged()
-    }
-
-    /** A stored secondary that the proven pairs no longer cover is not selected. */
-    private fun validatedSecondary(): LensEntry? {
-        val selection = graph.settings.current.lens
-        if (selection.secondaryCount == 0) return null
-        val advertised = LensSource.lenses(this).map { it.id }
-        if (LensSelections.rejection(selection, advertised, ConcurrentPairs.read(this)) != null) return null
-        return LensSource.lens(this, selection.getSecondary(0))
-    }
-
-    private fun reconcileSecondary(reason: String) {
-        if (privacyOn()) {
-            if (reason == "selection") secondaryBindFailed = false
-            val wanted = validatedSecondary()
-            val running = secondary
-            if (running != null && (wanted == null || running.lensId != wanted.id)) {
-                stopSecondary()
-                announceSecondary(on = false, reason = "selection")
-            }
-            publishPaused(wanted != null && secondary == null)
-            return
-        }
-        if (reason == "selection") secondaryBindFailed = false
-        val wanted = validatedSecondary()
-        if (secondaryBindFailed) {
-            publishPaused(wanted != null && secondary == null)
-            return
-        }
-        val running = secondary
-        if (wanted != null && hardware.state.secondaryAllowed) {
-            if (running != null && running.lensId == wanted.id) {
-                val capped = cappedFormat(wanted.id, capture.format)
-                if (running.capture.format != capped) running.capture.setFormat(capped)
-                publishPaused(false)
-                return
-            }
-            if (running != null) {
-                stopSecondary()
-                announceSecondary(on = false, reason = "selection")
-            }
-            startSecondary(wanted)
-            announceSecondary(on = true, reason = reason)
-        } else if (running != null) {
-            stopSecondary()
-            announceSecondary(on = false, reason = if (wanted == null) "selection" else "health")
-        } else if (wanted != null) {
-            announceSecondary(on = false, reason = "health")
-        }
-        publishPaused(wanted != null && secondary == null)
-    }
-
-    private fun onConcurrentBindFailed(error: Exception) {
-        secondaryBindFailed = true
-        stopSecondary()
-        publishPaused(true)
-        graph.diagnostics.secondaryLens("off", "bind_failed")
-        secondaryAnnounced = false
-        graph.diagnostics.error("concurrent_bind", error.message)
-    }
-
-    private fun startSecondary(entry: LensEntry) {
-        if (privacyOn()) return
-        synchronized(captureLock) {
-            if (privacyOn()) return
-            // The proven pair names the largest size both lenses held. The second lens also
-            // stays at or below whatever the primary is running right now.
-            val format = cappedFormat(entry.id, capture.format)
-            val pipeline = openPipeline(
-                entry.id,
-                entry,
-                reportManual = false,
-                format = format,
-                recorderConfig = configOf(currentQuality(), format),
-            )
-            if (privacyOn()) {
-                pipeline.stop()
-                return
-            }
-            secondary = pipeline
-            live.media?.onCaptureRunning(entry.id, pipeline.capture)
-        }
-    }
-
-    private fun stopSecondary() {
-        val stopping = secondary ?: return
-        live.media?.onCaptureStopped(stopping.lensId)
-        spotlight.onLensStopping(stopping)
-        stopping.stop()
-        secondary = null
-    }
-
-    private fun cappedFormat(secondaryId: String, primaryFormat: ContinuousCapture.Format): ContinuousCapture.Format {
-        val pair = ConcurrentPairs.read(this).firstOrNull { candidate ->
-            (candidate.a == primary.lensId && candidate.b == secondaryId) ||
-                (candidate.b == primary.lensId && candidate.a == secondaryId)
-        } ?: return primaryFormat
-        val maxWidth = pair.max.width
-        val maxHeight = pair.max.height
-        if (maxWidth <= 0 || maxHeight <= 0) return primaryFormat
-        return primaryFormat.copy(
-            width = minOf(primaryFormat.width, maxWidth),
-            height = minOf(primaryFormat.height, maxHeight),
-        )
-    }
-
-    private fun currentQuality(): CaptureQuality.Profile =
-        CaptureQuality.profile(CaptureQuality.clamp(graph.settings.current.qualityTier, CapabilityProvider.resolutions(this)))
-
-    private fun formatOf(profile: CaptureQuality.Profile) =
-        ContinuousCapture.Format(profile.width, profile.height, profile.fps)
-
-    private fun configOf(
-        profile: CaptureQuality.Profile,
-        format: ContinuousCapture.Format = formatOf(profile),
-    ) = ClipRecorder.Config(
-        width = format.width,
-        height = format.height,
-        framerate = format.framerate,
-        bitrate = profile.bitrateBps,
-    )
 
     private fun observeQuality() {
         lifecycleScope.launch {
@@ -615,136 +434,49 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 if (clamped != tier) {
                     graph.settings.update { setQualityTier(clamped) }
                 } else {
-                    applyQuality(clamped)
+                    lenses.applyQuality(clamped)
+                    live.applyScale()
                 }
             }
         }
     }
 
-    private fun applyQuality(tier: QualityTier) {
-        if (!::primary.isInitialized) return
-        val chosen = CaptureQuality.profile(tier)
-        val format = formatOf(chosen)
-        // A throttled live session holds the capture down; the throttle restores this format on release.
-        if (capture.format != format && !throttle.offerFormat(format)) capture.setFormat(format)
-        recorder.applyConfig(
-            recorder.config.copy(
-                width = format.width,
-                height = format.height,
-                framerate = format.framerate,
-                bitrate = chosen.bitrateBps,
-            ),
-        )
-        val second = secondary
-        if (second != null) {
-            val capped = cappedFormat(second.lensId, capture.format)
-            if (second.capture.format != capped) second.capture.setFormat(capped)
-            second.recorder.applyConfig(
-                second.recorder.config.copy(
-                    width = capped.width,
-                    height = capped.height,
-                    framerate = capped.framerate,
-                    bitrate = chosen.bitrateBps,
-                ),
+    private inner class LensHost : LensPipelines.Host {
+        override val privacyOn get() = privacyOn()
+        override val healthAllowsSecond get() = hardware.state.secondaryAllowed
+        override val recordingCap get() = hardware.state.cap
+        override val powerSaving get() = this@CameraService.powerSaving.isEngaged
+        override val liveMedia get() = live.media
+
+        /** A throttled live session holds the capture down; the throttle restores the format on release. */
+        override fun holdsFormat(next: ContinuousCapture.Format) = throttle.offerFormat(next)
+
+        override fun publishSecondPaused(paused: Boolean) {
+            secondaryPaused = paused
+            server?.statusProvider?.secondaryPaused = paused
+        }
+
+        override fun onMotion() = this@CameraService.powerSaving.release(PowerSavingReason.MOTION)
+
+        override fun onDetection(
+            from: LensPipeline,
+            detections: List<DetectionPipeline.LabelledDetection>,
+            thumbnailJpeg: ByteArray?,
+            atMs: Long,
+        ) {
+            if (detections.isNotEmpty()) this@CameraService.powerSaving.release(PowerSavingReason.DETECTION)
+            from.recorder.onDetection(detections, atMs)
+            if (detections.isEmpty()) return
+            alerts.onDetection(
+                detections.map { it.category },
+                clipId = "",
+                thumbnailJpeg = thumbnailJpeg,
+                lens = if (lenses.secondary == null) null else LensSelections.labelOf(from.lensId),
             )
+            spotlight.onDetection(from)
         }
-        live.applyScale()
-    }
 
-    private fun announceSecondary(on: Boolean, reason: String) {
-        if (secondaryAnnounced == on) return
-        secondaryAnnounced = on
-        graph.diagnostics.secondaryLens(if (on) "on" else "off", reason)
-    }
-
-    private fun publishPaused(paused: Boolean) {
-        secondaryPaused = paused
-        server?.statusProvider?.secondaryPaused = paused
-    }
-
-    private fun pipelines(): List<LensPipeline> =
-        listOfNotNull(if (::primary.isInitialized) primary else null, secondary)
-
-    private fun captures(): List<ContinuousCapture> = pipelines().map { it.capture }
-
-    private fun recorders(): List<Recorder> = pipelines().map { it.recorder }
-
-    private fun openPipeline(
-        lensId: String,
-        lens: LensEntry?,
-        reportManual: Boolean,
-        format: ContinuousCapture.Format? = null,
-        recorderConfig: ClipRecorder.Config? = null,
-        startCapture: Boolean = true,
-    ): LensPipeline {
-        val pipeCapture = ContinuousCapture(this, this, binder, bindFirst = !::primary.isInitialized)
-        val inherit = ::primary.isInitialized
-        pipeCapture.setOrientation(rotation.degreesFor(lens?.front == true))
-        pipeCapture.setOsd(graph.settings.current.osd, graph.settings.current.alias)
-        zoomLock.applyTo(pipeCapture, lensId)
-        if (!inherit) pipeCapture.setLowLight(graph.settings.current.lowLight)
-        if (inherit) {
-            pipeCapture.setPowerSaving(powerSaving.isEngaged)
-            pipeCapture.setThermalThrottle(captureThrottled)
-        }
-        if (startCapture) {
-            pipeCapture.start(
-                format = format ?: pipeCapture.format,
-                mask = LensRegions.maskFor(graph.settings.current, lensId),
-                lens = lens,
-            )
-        } else if (format != null) {
-            pipeCapture.setFormat(format)
-        }
-        val pipeRecorder = Recorder(graph, pipeCapture, clips, lensId, config = recorderConfig ?: ClipRecorder.Config()).also { created ->
-            if (startCapture) created.start() else created.setSuppressed(true)
-            created.setArmed(graph.settings.current.armed)
-            created.setMode(graph.settings.current.recordingMode)
-            if (inherit) created.setCap(hardware.state.cap)
-            if (reportManual) created.onManualResult = ::onManualRecordResult
-        }
-        var pipeline: LensPipeline? = null
-        val pipeDetection = DetectionPipeline(
-            context = this,
-            settings = { graph.settings.current },
-            lensId = { pipeline?.lensId ?: lensId },
-            onMotion = { powerSaving.release(PowerSavingReason.MOTION) },
-            detect = detector.attach(),
-            onReplay = replay@{ detections, atMs ->
-                val current = pipeline ?: return@replay
-                current.recorder.onDetection(detections, atMs)
-            },
-            onDiscounted = { label, sightings, spanMs ->
-                graph.diagnostics.detectionDiscounted(label, sightings, spanMs)
-            },
-            onEvent = event@{ detections, thumbnailJpeg, atMs ->
-                val current = pipeline ?: return@event
-                onLensDetection(current, detections, thumbnailJpeg, atMs)
-            },
-        )
-        if (inherit && detectorThrottled) pipeDetection.setThrottled(true)
-        pipeCapture.addSink(pipeDetection)
-        return LensPipeline(lensId, pipeCapture, pipeRecorder, pipeDetection, lens, detector::detach)
-            .also { pipeline = it }
-    }
-
-    private fun onLensDetection(
-        pipeline: LensPipeline,
-        detections: List<DetectionPipeline.LabelledDetection>,
-        thumbnailJpeg: ByteArray?,
-        atMs: Long,
-    ) {
-        if (detections.isNotEmpty()) powerSaving.release(PowerSavingReason.DETECTION)
-        pipeline.recorder.onDetection(detections, atMs)
-        if (detections.isEmpty()) return
-        val lens = if (secondary == null) null else LensSelections.labelOf(pipeline.lensId)
-        alerts.onDetection(
-            detections.map { it.category },
-            clipId = "",
-            thumbnailJpeg = thumbnailJpeg,
-            lens = lens,
-        )
-        spotlight.onDetection(pipeline)
+        override fun onManualResult(written: ClipRecorder.Written) = tellViewer(written)
     }
 
     private fun observeHardwareProtection() {
@@ -758,7 +490,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private fun observeRecordingMode() {
         lifecycleScope.launch {
             graph.settings.settings.map { it.recordingMode }.distinctUntilChanged().collect { mode ->
-                recorders().forEach { it.setMode(mode) }
+                lenses.recorders.forEach { it.setMode(mode) }
             }
         }
     }
@@ -779,7 +511,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
      * A manual clip closed. Tell the viewer watching live — the usual requester — its id,
      * so it need not poll the list. If nobody is live the id is simply found in the list.
      */
-    private fun onManualRecordResult(written: com.homecam.app.media.ClipRecorder.Written) {
+    private fun tellViewer(written: ClipRecorder.Written) {
         val peer = live.viewer ?: return
         graph.scope.launch {
             runCatching {
@@ -806,11 +538,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     private inner class LiveHost : LiveView.Host {
         override val primaryLensId get() = LensSelections.primaryOf(graph.settings.current)
-        override val primaryCapture get() = capture
-        override val secondary
-            get() = validatedSecondary()?.let { wanted ->
-                CameraMediaSession.LensVideo(wanted.id, this@CameraService.secondary?.takeIf { it.lensId == wanted.id }?.capture)
-            }
+        override val primaryCapture get() = lenses.primary.capture
+        override val secondary get() = lenses.secondaryVideo
         override val bitrateCapBps get() = throttle.bitrateCapBps
         override fun refusePrivate() = this@CameraService.refusePrivate()
         override fun onStarted() = throttle.onSessionOpen()
@@ -831,11 +560,9 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     override fun setTorch(on: Boolean) = spotlight.setTorch(on)
 
-    override fun setZoom(ratio: Float) = zoomLock.setZoom(capture, primary.lensId, ratio)
+    override fun setZoom(ratio: Float) = lenses.primary.let { zoomLock.setZoom(it.capture, it.lensId, ratio) }
 
-    override fun setFocus(x: Float, y: Float, auto: Boolean) {
-        if (::primary.isInitialized) capture.setFocus(x, y, auto)
-    }
+    override fun setFocus(x: Float, y: Float, auto: Boolean) = lenses.primary.capture.setFocus(x, y, auto)
 
     private fun storeZoomLock(edit: (ZoomInLock) -> ZoomInLock?) {
         graph.scope.launch {
@@ -848,14 +575,14 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             graph.settings.settings
                 .map { it.zoomInLock.enabled }
                 .distinctUntilChanged()
-                .collect { enabled -> zoomLock.onSetting(enabled, pipelines().map { it.capture to it.lensId }) }
+                .collect { enabled -> zoomLock.onSetting(enabled, lenses.all.map { it.capture to it.lensId }) }
         }
     }
 
     private fun observeLowLight() {
         lifecycleScope.launch {
             graph.settings.settings.map { it.lowLight }.distinctUntilChanged().collect { enabled ->
-                if (::primary.isInitialized) capture.setLowLight(enabled)
+                lenses.primary.capture.setLowLight(enabled)
             }
         }
     }
@@ -894,6 +621,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     override suspend fun snapshot(): com.homecam.proto.Snapshot {
         refusePrivate()
+        val capture = lenses.primary.capture
         val jpeg = capture.snapshotJpeg()
             ?: throw com.homecam.core.rpc.RpcException(
                 com.homecam.proto.RpcError.Code.UNAVAILABLE, "capture is not running",
@@ -907,7 +635,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     override fun recordManually(seconds: Int, start: Boolean) {
         if (start) refusePrivate()
-        if (start && recorder.manualRecordingRefused) {
+        if (start && lenses.primary.recorder.manualRecordingRefused) {
             throw com.homecam.core.rpc.RpcException(
                 com.homecam.proto.RpcError.Code.UNAVAILABLE,
                 "Recording is paused: ${HealthProtocol.describeCause(hardware.state.capReason)}",
@@ -915,9 +643,9 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         }
         if (start) {
             powerSaving.release(PowerSavingReason.MANUAL_CLIP)
-            recorders().forEach { it.recordManually(seconds) }
+            lenses.recorders.forEach { it.recordManually(seconds) }
         } else {
-            recorders().forEach { it.stopManual() }
+            lenses.recorders.forEach { it.stopManual() }
         }
     }
 
@@ -944,7 +672,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
      * edited changes; the other keeps the mask it is already applying.
      */
     override fun setPrivacyMask(lensId: String, mask: PrivacyMask) {
-        pipelines().filter { it.lensId == lensId }.forEach { it.capture.setPrivacyMask(mask) }
+        lenses.all.filter { it.lensId == lensId }.forEach { it.capture.setPrivacyMask(mask) }
     }
 
     // ------------------------------------------------ SignalingServer.Listener
@@ -982,59 +710,28 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     }
 
     private suspend fun enterPrivacy() {
-        if (!::primary.isInitialized) return
         live.end(Bye.Reason.CAMERA_DISABLED, PRIVACY_DETAIL)
-        synchronized(captureLock) {
-            pipelines().forEach { quiesce(it) }
-        }
+        lenses.enterPrivacy()
         if (::audioDetection.isInitialized) audioDetection.setPrivacy(true)
         recovery.forget()
         showLive(null)
     }
 
     private fun resumeFromPrivacy() {
-        synchronized(captureLock) {
-            if (!privacyOn() && ::primary.isInitialized) {
-                reopen(primary)
-                val second = secondary
-                if (second != null && !secondaryBindFailed && hardware.state.secondaryAllowed) reopen(second)
-            }
-        }
+        lenses.leavePrivacy()
         if (!privacyOn()) {
             if (::audioDetection.isInitialized) audioDetection.setPrivacy(false)
-            reconcileSecondary("privacy")
+            lenses.reconcileSecond(SecondLens.PRIVACY)
         }
         showLive(liveViewer.value)
     }
 
-    private fun quiesce(pipeline: LensPipeline) {
-        pipeline.recorder.setSuppressed(true)
-        pipeline.capture.removeSink(pipeline.detection)
-        pipeline.capture.stop()
-    }
-
-    private fun reopen(pipeline: LensPipeline) {
-        val settings = graph.settings.current
-        pipeline.setOrientation(rotation.degreesFor(pipeline.front))
-        if (!pipeline.capture.running) {
-            pipeline.capture.start(
-                mask = LensRegions.maskFor(settings, pipeline.lensId),
-                lens = pipeline.lens,
-            )
-        }
-        pipeline.capture.addSink(pipeline.detection)
-        pipeline.recorder.setArmed(settings.armed)
-        pipeline.recorder.setMode(settings.recordingMode)
-        if (::hardware.isInitialized) pipeline.recorder.setCap(hardware.state.cap)
-        pipeline.recorder.setSuppressed(false)
-    }
-
     /** True when any lens still has the camera open. */
-    fun captureRunning(): Boolean = ::primary.isInitialized && pipelines().any { it.capture.running }
+    fun captureRunning(): Boolean = ::lenses.isInitialized && lenses.captures.any { it.running }
 
     /** Frames delivered since this process opened the pipelines. Stopping capture does not reset it. */
     fun deliveredFrames(): Long =
-        if (::primary.isInitialized) pipelines().sumOf { it.capture.frameCount } else 0L
+        if (::lenses.isInitialized) lenses.captures.sumOf { it.frameCount } else 0L
 
     companion object {
         private const val TAG = "CameraService"
