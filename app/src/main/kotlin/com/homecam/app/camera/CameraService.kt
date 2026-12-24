@@ -1,14 +1,8 @@
 package com.homecam.app.camera
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import androidx.lifecycle.LifecycleService
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -17,8 +11,6 @@ import android.util.Log
 import android.view.OrientationEventListener
 import com.homecam.app.AppGraph
 import com.homecam.app.BootReceiver
-import com.homecam.app.MainActivity
-import com.homecam.app.R
 import com.homecam.app.net.MdnsAdvertiser
 import com.homecam.app.net.Signaling
 import com.homecam.app.net.SignalingServer
@@ -89,6 +81,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private lateinit var node: CameraNode
     @Volatile private var server: SignalingServer? = null
     private var mdns: MdnsAdvertiser? = null
+    private lateinit var notifications: CameraNotifications
     private lateinit var binder: CameraBinder
     private lateinit var clips: ClipStore
     private lateinit var detector: SharedObjectDetector
@@ -162,14 +155,15 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         privacyApplied = graph.settings.current.privacyMode
         graph.diagnostics.start(startReason, sirenInterrupted = sirenInterrupted)
         startReason = "restart"
-        createChannel()
+        notifications = CameraNotifications(this, { graph.settings.current.alias }, ::privacyOn)
+        notifications.createChannels()
         BootReceiver.clearWarning(this)
         // Android refuses this when it restarts the service with nothing on screen. The
         // camera gives no frames then either, and tapping the notification mends both.
-        runCatching { startForegroundWithNotification(idleNotification()) }.onFailure {
+        runCatching { notifications.enterForeground(viewerLabel = null) }.onFailure {
             Log.w(TAG, "could not enter the foreground", it)
             graph.diagnostics.error("foreground", it.message)
-            showCameraPausedNotification()
+            notifications.showPaused()
         }
 
         binder = CameraBinder(this, this).also { it.onConcurrentBindFailed = ::onConcurrentBindFailed }
@@ -284,7 +278,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 resumeCapture(done ?: {})
             } else {
                 // startForegroundService still obliges a startForeground call.
-                startForegroundWithNotification(currentForegroundNotification())
+                notifications.enterForeground(liveViewer.value)
                 done?.invoke()
             }
         }
@@ -300,7 +294,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         siren.stop()
         if (::throttle.isInitialized) throttle.forceRelease()
         ScreenDimmer.detach(screen)
-        cancelCameraPausedNotification()
+        notifications.cancelPaused()
         graph.diagnostics.stop("destroy")
         // Before the server stops, or the viewer only ever sees the socket drop.
         runBlocking {
@@ -318,73 +312,10 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         super.onDestroy()
     }
 
-    /**
-     * Both types, or Android silences the microphone whenever the app is not on screen:
-     * sound detection hears zeros and a viewer hears nothing. Whether the microphone is
-     * actually opened is still the owner's setting.
-     */
-    private fun startForegroundWithNotification(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
-    }
-
-    private fun statusBody(viewerLabel: String?): String = when {
-        privacyOn() -> "Privacy mode"
-        viewerLabel == null -> "Watching. No one is connected."
-        else -> "● LIVE — $viewerLabel is watching"
-    }
-
-    private fun idleNotification(): Notification = notification(
-        title = graph.settings.current.alias,
-        body = statusBody(null),
-    )
-
-    private fun notification(title: String, body: String): Notification {
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val builder = Notification.Builder(this, CHANNEL_ID)
-        return builder
-            .setContentTitle(title)
-            .setContentText(body)
-            .setSmallIcon(R.drawable.ic_stat_camera)
-            .setContentIntent(open)
-            .setOngoing(true)
-            .build()
-    }
-
     /** §2.7: while a session is live the camera device itself says so, unmissably. */
-    fun showLive(viewerLabel: String?) {
+    private fun showLive(viewerLabel: String?) {
         liveViewer.value = viewerLabel
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(
-            NOTIFICATION_ID,
-            notification(graph.settings.current.alias, statusBody(viewerLabel)),
-        )
-    }
-
-    private fun createChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Camera",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply { description = "Shows whether the camera is running and who is watching" }
-        val paused = NotificationChannel(
-            PAUSED_CHANNEL_ID,
-            "Camera paused",
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply { description = "Shown when the camera has stopped producing frames" }
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(channel)
-        manager.createNotificationChannel(paused)
+        notifications.showStatus(viewerLabel)
     }
 
     /** Closes a clip once nothing has been detected for its tail duration. */
@@ -502,7 +433,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         server?.statusProvider?.captureFps = observation.framesPerSecond
         when (observation.signal) {
             CaptureWatchdog.Signal.BECAME_BLIND -> onCaptureBlind()
-            CaptureWatchdog.Signal.ESCALATE -> showCameraPausedNotification()
+            CaptureWatchdog.Signal.ESCALATE -> notifications.showPaused()
             CaptureWatchdog.Signal.RECOVERED -> onCaptureRecovered()
             null -> Unit
         }
@@ -523,12 +454,12 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 return
             }
         }
-        showCameraPausedNotification()
+        notifications.showPaused()
     }
 
     private fun onCaptureRecovered() {
         blind.value = false
-        cancelCameraPausedNotification()
+        notifications.cancelPaused()
         graph.diagnostics.cameraRecovered()
     }
 
@@ -553,10 +484,10 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             return
         }
         lastResumeAtMs = now
-        val entered = runCatching { startForegroundWithNotification(currentForegroundNotification()) }
+        val entered = runCatching { notifications.enterForeground(liveViewer.value) }
         if (entered.isFailure) {
             Log.w(TAG, "could not re-enter the foreground to resume capture", entered.exceptionOrNull())
-            showCameraPausedNotification()
+            notifications.showPaused()
             done()
             return
         }
@@ -580,41 +511,11 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             } catch (e: Exception) {
                 Log.w(TAG, "capture did not resume", e)
                 graph.diagnostics.error("resume_capture", e.message)
-                showCameraPausedNotification()
+                notifications.showPaused()
             } finally {
                 done()
             }
         }
-    }
-
-    private fun currentForegroundNotification(): Notification =
-        notification(graph.settings.current.alias, statusBody(liveViewer.value))
-
-    private fun showCameraPausedNotification() {
-        getSystemService(NotificationManager::class.java)
-            .notify(PAUSED_NOTIFICATION_ID, cameraPausedNotification())
-    }
-
-    private fun cancelCameraPausedNotification() {
-        getSystemService(NotificationManager::class.java).cancel(PAUSED_NOTIFICATION_ID)
-    }
-
-    private fun cameraPausedNotification(): Notification {
-        val open = PendingIntent.getActivity(
-            this,
-            PAUSED_NOTIFICATION_ID,
-            ResumeCameraActivity.intent(this),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val builder = Notification.Builder(this, PAUSED_CHANNEL_ID)
-        return builder
-            .setContentTitle("Camera paused — tap to resume")
-            .setContentText("The camera stopped producing frames.")
-            .setSmallIcon(R.drawable.ic_stat_camera)
-            .setContentIntent(open)
-            .setCategory(Notification.CATEGORY_ERROR)
-            .setOngoing(true)
-            .build()
     }
 
     /**
@@ -1426,16 +1327,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             )
         ) {
             lastReminderMs = now
-            showDetectionReminder()
+            notifications.showDetectionReminder()
         }
-    }
-
-    private fun showDetectionReminder() {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(
-            REMINDER_NOTIFICATION_ID,
-            notification(graph.settings.current.alias, "Armed and detecting — this camera is watching."),
-        )
     }
 
     private fun recordResponseAction(detail: String, alert: Boolean = false, by: Actor? = null) {
@@ -1526,7 +1419,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         if (::audioDetection.isInitialized) audioDetection.setPrivacy(true)
         watchdog.reset()
         blind.value = false
-        cancelCameraPausedNotification()
+        notifications.cancelPaused()
         showLive(null)
     }
 
@@ -1611,17 +1504,12 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     companion object {
         private const val TAG = "CameraService"
-        private const val CHANNEL_ID = "homecam.camera"
         private const val ROLLOVER_TICK_MS = 2_000L
 
         // 15 ticks of 2 s: a reading every 30 s is plenty for a trend measured in minutes.
         private const val HARDWARE_SAMPLE_EVERY_TICKS = 15
         private const val STATS_TIMEOUT_MS = 2_000L
         private const val LIVE_STATS_EVERY_MS = 3_000L
-        private const val NOTIFICATION_ID = 1
-        private const val REMINDER_NOTIFICATION_ID = 2
-        private const val PAUSED_NOTIFICATION_ID = 4
-        private const val PAUSED_CHANNEL_ID = "homecam.camera.paused"
         private const val AUTO_SPOTLIGHT_MS = 20_000L
         private const val SHUTDOWN_GRACE_MS = 1_000
         private const val SERVER_RETRY_MS = 5_000L
