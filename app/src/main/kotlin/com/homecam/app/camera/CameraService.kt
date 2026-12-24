@@ -36,7 +36,6 @@ import com.homecam.core.health.HealthSample
 import com.homecam.core.health.HealthState
 import com.homecam.core.health.TailnetAlert
 import com.homecam.core.health.RecordingTimer
-import com.homecam.core.media.CaptureWatchdog
 import com.homecam.core.rpc.Controls
 import com.homecam.core.rpc.RpcException
 import com.homecam.proto.AuditEvent
@@ -51,7 +50,6 @@ import com.homecam.proto.RpcMessage
 import com.homecam.proto.SessionStatus
 import com.homecam.proto.SignalMessage
 import com.homecam.proto.ZoomInLock
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,6 +77,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private lateinit var notifications: CameraNotifications
     private lateinit var rotation: RotationControl
     private lateinit var zoomLock: ZoomLock
+    private val recovery by lazy { CaptureRecovery(RecoveryHost(), lifecycleScope, SystemClock::elapsedRealtime) }
     private lateinit var spotlight: Spotlight
     private lateinit var responses: ResponseActions
     private lateinit var binder: CameraBinder
@@ -103,11 +102,9 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     /** The HAL refused this pair. Health must not start it again until the selection changes. */
     private var secondaryBindFailed = false
     @Volatile private var secondaryPaused = false
-    private val watchdog = CaptureWatchdog()
     private val captureLock = Any()
     /** What onCreate already applied, so the first settings replay is not a second change. */
     private var privacyApplied = false
-    private var lastResumeAtMs: Long? = null
     /**
      * At most one media session at a time, and the newest wins. A camera that answers
      * "busy" when you pick up your own phone is a camera you stop trusting to be there;
@@ -273,8 +270,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACTION_RESUME_CAPTURE) {
             val done = whenResumed.also { whenResumed = null }
-            if (watchdog.isBlind) {
-                resumeCapture(done ?: {})
+            if (recovery.isBlind) {
+                recovery.resume(done ?: {})
             } else {
                 // startForegroundService still obliges a startForeground call.
                 notifications.enterForeground(liveViewer.value)
@@ -412,110 +409,49 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     }
 
     private fun watchFrames() {
-        if (privacyOn()) {
-            watchdog.observe(
-                CaptureWatchdog.Sample(
-                    nowMs = SystemClock.elapsedRealtime(),
-                    running = false,
-                    frameCount = if (::primary.isInitialized) capture.frameCount else 0L,
-                ),
-            )
-            server?.statusProvider?.captureFps = 0f
-            return
-        }
-        val observation = watchdog.observe(
-            CaptureWatchdog.Sample(
-                nowMs = SystemClock.elapsedRealtime(),
-                running = capture.running,
-                frameCount = capture.frameCount,
-            ),
-        )
-        server?.statusProvider?.captureFps = observation.framesPerSecond
-        when (observation.signal) {
-            CaptureWatchdog.Signal.BECAME_BLIND -> onCaptureBlind()
-            CaptureWatchdog.Signal.ESCALATE -> notifications.showPaused()
-            CaptureWatchdog.Signal.RECOVERED -> onCaptureRecovered()
-            null -> Unit
-        }
+        val framesPerSecond = recovery.watch()
+        server?.statusProvider?.captureFps = framesPerSecond
     }
 
-    private fun onCaptureBlind() {
-        blind.value = true
-        val code = capture.lastCameraErrorCode
-        graph.diagnostics.cameraBlind(code, code?.let(CameraXVideoCapturer::errorName))
-        // A window would win the camera back from an app the owner opened on purpose, so
-        // that case gets only the notification.
-        if (Settings.canDrawOverlays(this) && !CameraXVideoCapturer.isHeldByAnotherApp(code)) {
-            val opened = runCatching { startActivity(ResumeCameraActivity.intent(this)) }
+    private inner class RecoveryHost : CaptureRecovery.Host {
+        override val privacyOn get() = privacyOn()
+        override val feed
+            get() = pipelines().firstOrNull()?.capture?.let {
+                CaptureRecovery.Feed(it.running, it.frameCount, it.lastCameraErrorCode)
+            }
+
+        override fun setBlind(blind: Boolean) { CameraService.blind.value = blind }
+
+        override fun openResumeWindow(): Boolean = Settings.canDrawOverlays(this@CameraService) &&
+            runCatching { startActivity(ResumeCameraActivity.intent(this@CameraService)) }
                 .onFailure { Log.w(TAG, "could not open the resume activity", it) }
                 .isSuccess
-            if (opened) {
-                watchdog.noteRecoveryAttempt(SystemClock.elapsedRealtime())
-                return
-            }
-        }
-        notifications.showPaused()
-    }
 
-    private fun onCaptureRecovered() {
-        blind.value = false
-        notifications.cancelPaused()
-        graph.diagnostics.cameraRecovered()
-    }
+        override fun showPaused() = notifications.showPaused()
+        override fun cancelPaused() = notifications.cancelPaused()
+        override fun enterForeground() = notifications.enterForeground(liveViewer.value)
 
-    /**
-     * Re-enters the foreground while a window is up, which is what makes Android
-     * re-evaluate while-in-use camera access, then restarts capture. The mask processor
-     * — and every sink on it — survives the restart; only the capturer is new.
-     *
-     * The resume activity and the home screen both ask, and the second ask arrives
-     * before a frame from the first restart can exist, so a second one inside
-     * [RESUME_COOLDOWN_MS] is ignored.
-     */
-    private fun resumeCapture(done: () -> Unit) {
-        if (privacyOn() || !::primary.isInitialized || !watchdog.isBlind) {
-            done()
-            return
-        }
-        val now = SystemClock.elapsedRealtime()
-        val last = lastResumeAtMs
-        if (last != null && now - last < RESUME_COOLDOWN_MS) {
-            done()
-            return
-        }
-        lastResumeAtMs = now
-        val entered = runCatching { notifications.enterForeground(liveViewer.value) }
-        if (entered.isFailure) {
-            Log.w(TAG, "could not re-enter the foreground to resume capture", entered.exceptionOrNull())
-            notifications.showPaused()
-            done()
-            return
-        }
-        lifecycleScope.launch {
-            try {
-                endLive(Bye.Reason.CAMERA_DISABLED, "restarting capture")
-                synchronized(captureLock) {
-                    if (!privacyOn()) {
-                        val settings = graph.settings.current
-                        pipelines().forEach { pipeline ->
-                            pipeline.capture.stop()
-                            pipeline.capture.start(
-                                mask = LensRegions.maskFor(settings, pipeline.lensId),
-                                lens = pipeline.lens,
-                            )
-                        }
-                    }
+        /** The mask processor, and every sink on it, survives this; only the capturer is new. */
+        override suspend fun restartCapture() {
+            endLive(Bye.Reason.CAMERA_DISABLED, "restarting capture")
+            synchronized(captureLock) {
+                if (privacyOn()) return
+                val settings = graph.settings.current
+                pipelines().forEach { pipeline ->
+                    pipeline.capture.stop()
+                    pipeline.capture.start(
+                        mask = LensRegions.maskFor(settings, pipeline.lensId),
+                        lens = pipeline.lens,
+                    )
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "capture did not resume", e)
-                graph.diagnostics.error("resume_capture", e.message)
-                notifications.showPaused()
-            } finally {
-                done()
             }
         }
+
+        override fun logBlind(errorCode: Int?) =
+            graph.diagnostics.cameraBlind(errorCode, errorCode?.let(CameraXVideoCapturer::errorName))
+
+        override fun logRecovered() = graph.diagnostics.cameraRecovered()
+        override fun logError(where: String, message: String?) = graph.diagnostics.error(where, message)
     }
 
     /**
@@ -1173,9 +1109,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             pipelines().forEach { quiesce(it) }
         }
         if (::audioDetection.isInitialized) audioDetection.setPrivacy(true)
-        watchdog.reset()
-        blind.value = false
-        notifications.cancelPaused()
+        recovery.forget()
         showLive(null)
     }
 
@@ -1268,7 +1202,6 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         private const val LIVE_STATS_EVERY_MS = 3_000L
         private const val SHUTDOWN_GRACE_MS = 1_000
         private const val SERVER_RETRY_MS = 5_000L
-        private const val RESUME_COOLDOWN_MS = 3_000L
         private const val ACTION_RESUME_CAPTURE = "com.homecam.app.camera.RESUME_CAPTURE"
         // ROLLOVER_TICK_MS is 2s, so 150 ticks ≈ a heartbeat every 5 minutes.
         private const val HEARTBEAT_EVERY_TICKS = 150
