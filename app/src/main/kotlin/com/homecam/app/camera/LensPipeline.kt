@@ -12,10 +12,15 @@ class LensPipeline(
     val detection: DetectionPipeline,
     var lens: LensEntry?,
     private val onDetach: () -> Unit,
-) : TurnableLens {
+) : TurnableLens, LitLens {
     override val front: Boolean get() = lens?.front == true
     override val orientationDegrees: Int get() = capture.orientationDegrees
     override fun setOrientation(degrees: Int) = capture.setOrientation(degrees)
+
+    override val hasFlash: Boolean? get() = lens?.hasFlash
+    override val torchOn: Boolean get() = capture.torchOn
+    override val averageLuma: Float get() = detection.averageLuma
+    override fun setTorch(on: Boolean) { capture.setTorch(on) }
 
     fun stop() {
         capture.removeSink(detection)

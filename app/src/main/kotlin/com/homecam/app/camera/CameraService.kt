@@ -3,6 +3,7 @@ package com.homecam.app.camera
 import androidx.lifecycle.LifecycleService
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -78,6 +79,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private lateinit var notifications: CameraNotifications
     private lateinit var rotation: RotationControl
     private lateinit var zoomLock: ZoomLock
+    private lateinit var spotlight: Spotlight
+    private lateinit var responses: ResponseActions
     private lateinit var binder: CameraBinder
     private lateinit var clips: ClipStore
     private lateinit var detector: SharedObjectDetector
@@ -96,17 +99,10 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private var detectorThrottled = false
     private lateinit var alerts: Alerts
     private val siren by lazy { Siren(this) }
-    @Volatile private var spotlightOffAtMs = 0L
-    @Volatile private var autoSpotlightOn = false
-    @Volatile private var autoTorch: ContinuousCapture? = null
     private var secondaryAnnounced: Boolean? = null
     /** The HAL refused this pair. Health must not start it again until the selection changes. */
     private var secondaryBindFailed = false
     @Volatile private var secondaryPaused = false
-    private var spotlightLoggedOn = false
-    private var spotlightLoggedAuto = false
-    private var spotlightSinceMs = 0L
-    @Volatile private var lastReminderMs = 0L
     private val watchdog = CaptureWatchdog()
     private val captureLock = Any()
     /** What onCreate already applied, so the first settings replay is not a second change. */
@@ -157,6 +153,23 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         clips = ClipStore(this, graph.database.clips())
         detector = SharedObjectDetector(this)
         val quality = currentQuality()
+        spotlight = Spotlight(
+            lenses = ::pipelines,
+            autoEnabled = { graph.settings.current.autoSpotlight },
+            phoneHasFlash = { packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) },
+            record = ::recordResponseAction,
+            log = graph.diagnostics::spotlight,
+        )
+        responses = ResponseActions(
+            settings = { graph.settings.current },
+            soundSiren = { siren.start(it) },
+            stopSiren = { siren.stop() },
+            refusePrivate = ::refusePrivate,
+            record = ::recordResponseAction,
+            alert = { alerts.onResponseAction(it) },
+            log = graph.diagnostics::siren,
+            remind = { notifications.showDetectionReminder() },
+        )
         zoomLock = ZoomLock(setting = { graph.settings.current.zoomInLock }, store = ::storeZoomLock)
         primary = openPipeline(
             lensId = LensSelections.primaryOf(graph.settings.current),
@@ -318,7 +331,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                     sampleTailnet()
                 }
                 revertTimedRecording()
-                maintainResponses()
+                spotlight.tick()
+                responses.tick()
                 // Blindness is fifteen seconds without a frame, so the rollover tick
                 // already wakes often enough to notice it.
                 watchFrames()
@@ -641,12 +655,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private fun stopSecondary() {
         val stopping = secondary ?: return
         live?.media?.onCaptureStopped(stopping.lensId)
-        if (autoSpotlightOn && autoTorch === stopping.capture) {
-            stopping.capture.setTorch(false)
-            autoSpotlightOn = false
-            noteSpotlight(on = false, auto = true)
-            autoTorch = null
-        }
+        spotlight.onLensStopping(stopping)
         stopping.stop()
         secondary = null
     }
@@ -821,7 +830,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             thumbnailJpeg = thumbnailJpeg,
             lens = lens,
         )
-        maybeAutoSpotlight(pipeline)
+        spotlight.onDetection(pipeline)
     }
 
     private fun observeHardwareProtection() {
@@ -993,10 +1002,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             .build()
     }
 
-    override fun setTorch(on: Boolean) {
-        autoSpotlightOn = false
-        capture.setTorch(on)
-    }
+    override fun setTorch(on: Boolean) = spotlight.setTorch(on)
 
     override fun setZoom(ratio: Float) = zoomLock.setZoom(capture, primary.lensId, ratio)
 
@@ -1094,77 +1100,12 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         }
     }
 
-    override fun setSiren(on: Boolean, seconds: Int, by: Actor?) {
-        if (on) refusePrivate()
-        graph.diagnostics.siren(on, seconds)
-        if (on) {
-            siren.start(seconds.takeIf { it > 0 } ?: 30)
-            recordResponseAction("siren", alert = true, by = by)
-        } else {
-            siren.stop()
-        }
-    }
+    override fun setSiren(on: Boolean, seconds: Int, by: Actor?) = responses.setSiren(on, seconds, by)
 
-    /** The spotlight is the torch used deliberately as a light; manual use is audited but not alerted. */
-    override fun setSpotlight(on: Boolean, by: Actor?) {
-        val other = autoTorch?.takeIf { it !== capture }
-        other?.setTorch(false)
-        capture.setTorch(on)
-        val wasAuto = autoSpotlightOn
-        autoSpotlightOn = false
-        if (on) autoTorch = capture
-        recordResponseAction(if (on) "spotlight on" else "spotlight off", by = by)
-        noteSpotlight(on = on, auto = if (on) false else wasAuto)
-        if (!on) autoTorch = null
-    }
+    /** Manual use is audited but not alerted. */
+    override fun setSpotlight(on: Boolean, by: Actor?) = spotlight.set(on, by)
 
-    private fun maybeAutoSpotlight(from: LensPipeline) {
-        val flash = spotlightPipeline() ?: return
-        if (from !== flash) return
-        val settings = graph.settings.current
-        val dark = flash.detection.averageLuma < com.homecam.core.response.ResponsePolicy.DARK_LUMA_THRESHOLD
-        if (!com.homecam.core.response.ResponsePolicy.autoSpotlightEngages(settings.autoSpotlight, true, dark)) return
-        if (!autoSpotlightOn) {
-            // Already lit by a person, who gets to say when it goes off.
-            if (flash.capture.torchOn) return
-            flash.capture.setTorch(true)
-            autoTorch = flash.capture
-            autoSpotlightOn = true
-            recordResponseAction("spotlight (auto)")
-            noteSpotlight(on = true, auto = true)
-        }
-        spotlightOffAtMs = System.currentTimeMillis() + AUTO_SPOTLIGHT_MS
-    }
-
-    /** The lens that can light the scene. A single lens with no catalog entry keeps the old device-flash check. */
-    private fun spotlightPipeline(): LensPipeline? {
-        pipelines().firstOrNull { it.lens?.hasFlash == true }?.let { return it }
-        val only = pipelines().singleOrNull() ?: return null
-        val deviceFlash = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_FLASH)
-        return only.takeIf { it.lens == null && deviceFlash }
-    }
-
-    /** Turns the automatic spotlight off once its window lapses, and fires due reminders. */
-    private fun maintainResponses() {
-        val now = System.currentTimeMillis()
-        if (autoSpotlightOn && now > spotlightOffAtMs) {
-            (autoTorch ?: capture).setTorch(false)
-            autoSpotlightOn = false
-            noteSpotlight(on = false, auto = true)
-            autoTorch = null
-        }
-        val settings = graph.settings.current
-        val reminder = settings.detectionReminder
-        if (com.homecam.core.response.ResponsePolicy.reminderDue(
-                reminder.enabled, settings.armed, reminder.intervalMinutes, lastReminderMs, now,
-            )
-        ) {
-            lastReminderMs = now
-            notifications.showDetectionReminder()
-        }
-    }
-
-    private fun recordResponseAction(detail: String, alert: Boolean = false, by: Actor? = null) {
+    private fun recordResponseAction(detail: String, by: Actor?) {
         graph.scope.launch {
             graph.audit.record(
                 AuditEvent.Kind.RESPONSE_ACTION,
@@ -1174,24 +1115,6 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 detail = detail,
             )
         }
-        if (alert) alerts.onResponseAction(detail)
-    }
-
-    /** Logs only when the light, or whether it is the automatic one, changes. */
-    private fun noteSpotlight(on: Boolean, auto: Boolean) {
-        if (on == spotlightLoggedOn && auto == spotlightLoggedAuto) return
-        val durationMs = if (!on && spotlightSinceMs != 0L) System.currentTimeMillis() - spotlightSinceMs else null
-        if (on && !spotlightLoggedOn) spotlightSinceMs = System.currentTimeMillis()
-        if (!on) spotlightSinceMs = 0L
-        spotlightLoggedOn = on
-        spotlightLoggedAuto = auto
-        val luma = when {
-            auto && autoTorch != null ->
-                pipelines().firstOrNull { it.capture === autoTorch }?.detection?.averageLuma ?: 0f
-            ::primary.isInitialized -> detection.averageLuma
-            else -> 0f
-        }
-        graph.diagnostics.spotlight(on, auto, luma, durationMs)
     }
 
     /**
@@ -1343,7 +1266,6 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         private const val HARDWARE_SAMPLE_EVERY_TICKS = 15
         private const val STATS_TIMEOUT_MS = 2_000L
         private const val LIVE_STATS_EVERY_MS = 3_000L
-        private const val AUTO_SPOTLIGHT_MS = 20_000L
         private const val SHUTDOWN_GRACE_MS = 1_000
         private const val SERVER_RETRY_MS = 5_000L
         private const val RESUME_COOLDOWN_MS = 3_000L
