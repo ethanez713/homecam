@@ -7,7 +7,6 @@ import com.homecam.core.signaling.DtlsFingerprint
 import com.homecam.proto.Bye
 import com.homecam.proto.Candidate
 import com.homecam.proto.Sdp
-import org.webrtc.AudioTrack
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStreamTrack
@@ -32,7 +31,6 @@ class ViewerMediaSession(
     private val factory = WebRtc.factory(context)
     private val commitment = DtlsCommitment()
     private var connection: PeerConnection? = null
-    private var microphone: AudioTrack? = null
     @Volatile private var closed = false
     private val diagnostics = com.homecam.app.AppGraph.get(context).viewerDiagnostics
     private val statsHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -69,14 +67,6 @@ class ViewerMediaSession(
             }
     }
 
-    /**
-     * Push-to-talk. The track is added when the session is answered and starts disabled,
-     * so talking is a mute toggle rather than a renegotiation — adding a sender
-     * mid-session would mean a fresh offer/answer round trip every time you press the
-     * button, and a new SDP to fingerprint-check for no reason.
-     */
-    fun setMicrophoneEnabled(enabled: Boolean) { microphone?.setEnabled(enabled) }
-
     @Synchronized
     fun onOffer(offer: Sdp) {
         if (closed) return
@@ -98,14 +88,6 @@ class ViewerMediaSession(
         } ?: run {
             transport.tearDown(Bye.Reason.INCOMPATIBLE, "could not create a peer connection")
             return
-        }
-
-        if (microphone == null) {
-            val source = factory.createAudioSource(MediaConstraints())
-            microphone = factory.createAudioTrack(MIC_TRACK_ID, source).apply {
-                setEnabled(false)
-                peer.addTrack(this, listOf(STREAM_ID))
-            }
         }
 
         peer.setRemoteDescription(
@@ -165,8 +147,6 @@ class ViewerMediaSession(
         if (closed) return
         closed = true
         statsHandler.removeCallbacks(statsTick)
-        runCatching { microphone?.dispose() }
-        microphone = null
         runCatching { connection?.close(); connection?.dispose() }
         connection = null
     }
@@ -212,8 +192,6 @@ class ViewerMediaSession(
 
     private companion object {
         const val TAG = "ViewerMediaSession"
-        const val STREAM_ID = "homecam-viewer"
-        const val MIC_TRACK_ID = "homecam-viewer-audio"
         const val STATS_EVERY_MS = 3_000L
     }
 }

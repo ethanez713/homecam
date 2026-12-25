@@ -18,7 +18,6 @@ message SessionConfig {
   Mode mode = 3;
 }
 
-message PushToTalk { bool active = 1; }
 message ManualRecord { bool recording = 1; uint32 seconds = 2; }
 
 // Pushed to the requesting viewer when its manual clip closes, so it learns the clip id
@@ -530,8 +529,8 @@ message Capabilities {
   bool multi_lens = 5;
   // Camera has a microphone, so it can send audio to the viewer.
   bool audio_in = 6;
-  // Camera can play the viewer's audio, so push-to-talk has somewhere to land.
-  bool audio_out = 7;
+  reserved 7;
+  reserved "audio_out";
   // Decibel and sound-event triggers.
   bool sound_detection = 8;
   // Camera can record with nobody watching.

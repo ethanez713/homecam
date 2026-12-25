@@ -10,7 +10,6 @@ import com.homecam.app.camera.CapabilityProvider
 import com.homecam.app.camera.LensSource
 import com.homecam.core.rpc.Protocol
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,11 +76,5 @@ class CapabilityTruthfulnessTest {
         }
         val expected = range != null && (range.lower != 0 || range.upper != 0)
         assertEquals(expected, CapabilityProvider.capabilities(context).lowLight)
-    }
-
-    @Test
-    fun featuresThisBuildLacksAreReportedFalse() {
-        val capabilities = CapabilityProvider.capabilities(context)
-        assertFalse(capabilities.audioOut)
     }
 }

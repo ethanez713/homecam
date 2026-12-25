@@ -15,7 +15,6 @@ object ControlGating {
 
     data class Gates(
         val torch: Boolean,
-        val pushToTalk: Boolean,
         val lensSwitch: Boolean,
         val siren: Boolean,
         val spotlight: Boolean,
@@ -25,7 +24,6 @@ object ControlGating {
 
     fun gatesFor(capabilities: Capabilities): Gates = Gates(
         torch = capabilities.torch,
-        pushToTalk = capabilities.audioOut,
         lensSwitch = capabilities.multiLens,
         siren = capabilities.siren,
         spotlight = capabilities.spotlight,

@@ -18,7 +18,6 @@ class CapabilityTest {
         .setSpotlight(true)
         .setMultiLens(true)
         .setAudioIn(true)
-        .setAudioOut(true)
         .setSoundDetection(true)
         .setContinuousRecording(true)
         .setHardwareEncoderTier(Capabilities.EncoderTier.ENCODER_HEVC)
@@ -38,7 +37,6 @@ class CapabilityTest {
     fun `an empty capability set hides every optional control`() {
         val gates = ControlGating.gatesFor(Capabilities.getDefaultInstance())
         assertFalse(gates.torch)
-        assertFalse(gates.pushToTalk)
         assertFalse(gates.lensSwitch)
         assertFalse(gates.siren)
         assertFalse(gates.spotlight)
@@ -49,16 +47,9 @@ class CapabilityTest {
     fun `a full capability set hides none`() {
         val gates = ControlGating.gatesFor(full)
         assertTrue(gates.torch)
-        assertTrue(gates.pushToTalk)
         assertTrue(gates.lensSwitch)
         assertTrue(gates.siren)
         assertTrue(gates.spotlight)
         assertTrue(gates.soundDetection)
-    }
-
-    @Test
-    fun `push-to-talk follows audio-out, not audio-in`() {
-        val micOnly = Capabilities.newBuilder().setAudioIn(true).build()
-        assertFalse(ControlGating.gatesFor(micOnly).pushToTalk)
     }
 }

@@ -45,7 +45,6 @@ import com.homecam.proto.Osd
 import com.homecam.proto.Orientation
 import com.homecam.proto.PrivacyMask
 import com.homecam.proto.PrivacyMode
-import com.homecam.proto.PushToTalk
 import com.homecam.proto.Quality
 import com.homecam.proto.Resolution
 import com.homecam.proto.RecordingModeSetting
@@ -293,10 +292,6 @@ class CameraServices(
         }
         peer.register(RpcMessage.Service.SESSION, Controls.Session.LIVE_LENSES) { request ->
             media().setLiveLenses(LiveLenses.parseFrom(request.payload).shownList)
-            request.payload
-        }
-        peer.register(RpcMessage.Service.SESSION, Controls.Session.PUSH_TO_TALK) { request ->
-            media().setPushToTalk(PushToTalk.parseFrom(request.payload).active)
             request.payload
         }
         peer.register(RpcMessage.Service.SESSION, Controls.Session.ORIENTATION) { request ->

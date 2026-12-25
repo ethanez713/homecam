@@ -18,7 +18,7 @@ or code are reused.
 
 **Goals**
 
-- Live view + two-way audio from camera phone to viewer phone, on LAN and remotely.
+- Live view with sound from camera phone to viewer phone, on LAN and remotely.
 - Motion-triggered object detection (person / vehicle / pet / package) with clips
   recorded to the camera phone's own storage.
 - **Only devices I have explicitly paired can ever see a feed**, and I can see at a
@@ -279,7 +279,6 @@ without renumbering anything, and it costs nothing to adopt on day one.
 | Service | id | Message |
 |---|---|---|
 | `SESSION` | 0 | `SessionConfig { bool video, bool audio, Mode mode }` — first RPC of every session |
-| | 1 | `PushToTalk` |
 | | 2 | `ManualRecord` |
 | | 4 | `Torch` |
 | | 5 | `Orientation` |

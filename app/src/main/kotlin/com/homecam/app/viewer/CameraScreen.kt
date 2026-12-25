@@ -2,7 +2,6 @@ package com.homecam.app.viewer
 
 import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -117,7 +116,6 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
 
     var viewers by remember(camera.fingerprint, attempt, foreground) { mutableStateOf<List<Viewer>?>(null) }
     var torch by remember(camera.fingerprint, attempt, foreground) { mutableStateOf(false) }
-    var mic by remember(camera.fingerprint, attempt, foreground) { mutableStateOf(false) }
     var siren by remember(camera.fingerprint, attempt, foreground) { mutableStateOf(false) }
     var zoom by remember(camera.fingerprint, attempt, foreground) { mutableFloatStateOf(0f) }
     var zoomByLens by remember(camera.fingerprint, attempt, foreground) { mutableStateOf<Map<String, Float>>(emptyMap()) }
@@ -136,18 +134,6 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
     var disarmPrivacy by remember(camera.fingerprint) { mutableStateOf(false) }
     var alertsOn by remember { mutableStateOf(AlertPreferences.enabled(context)) }
     var healthAlertsOn by remember { mutableStateOf(AlertPreferences.health(context)) }
-    val askForMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) {
-            toast = "Talk needs the microphone. Allow it for homecam in Android's settings."
-            return@rememberLauncherForActivityResult
-        }
-        // The session opened without a microphone to send, so it is negotiated again.
-        edit(scope, session, say) {
-            it.restart()
-            if (liveQuality != 0) it.setLiveResolution(liveQuality)
-            say("Talk is ready.")
-        }
-    }
     // Without it Android 13+ drops every alert notification without telling anyone.
     val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var remoteAddress by remember(camera.fingerprint) {
@@ -460,17 +446,8 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                     val gates = capabilities?.let { caps -> ControlGating.gatesFor(caps) }
                     LiveControls(
                         torchOn = torch,
-                        micOn = mic,
                         zoom = zoom,
                         onTorch = { on -> torch = on; scope.request("torch") { it.setTorch(on) } },
-                        onMic = { on ->
-                            if (on && !mayRecord(context)) {
-                                askForMicrophone.launch(Manifest.permission.RECORD_AUDIO)
-                            } else {
-                                mic = on
-                                scope.request("push to talk") { it.setPushToTalk(on) }
-                            }
-                        },
                         onZoom = { value ->
                             zoom = value
                             val id = settings?.let(LensSelections::primaryOf)
@@ -532,7 +509,6 @@ fun CameraScreen(node: ViewerNode, camera: CameraEntity, onExit: () -> Unit, ope
                             }
                         },
                         torchAvailable = (gates?.torch ?: true) && (lensInfo?.torch ?: true),
-                        pushToTalkAvailable = gates?.pushToTalk ?: false,
                         sirenAvailable = gates?.siren ?: false,
                         sirenOn = siren,
                         onSiren = { on ->
@@ -899,9 +875,6 @@ private suspend fun <T> List<T>.countDone(what: String, action: suspend (T) -> B
         false
     }
 }
-
-private fun mayRecord(context: Context): Boolean =
-    context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 private const val TOAST_MS = 2_800L
 private const val STATUS_REFRESH_MS = 20_000L

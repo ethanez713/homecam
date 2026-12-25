@@ -187,7 +187,7 @@ private val sampleLenses = listOf(
 )
 
 private fun controls(siren: Boolean = false, from: RuntimeStatus = status) = LiveControls(
-    torchOn = false, micOn = false, zoom = 0.25f, onTorch = {}, onMic = {}, onZoom = {},
+    torchOn = false, zoom = 0.25f, onTorch = {}, onZoom = {},
     sirenAvailable = true, sirenOn = siren,
     lenses = sampleLenses, lens = "back-wide", onLens = {},
     recording = com.homecam.app.ui.RecordingPanelState(

@@ -85,10 +85,8 @@ sealed interface LiveState {
 
 data class LiveControls(
     val torchOn: Boolean,
-    val micOn: Boolean,
     val zoom: Float,
     val onTorch: (Boolean) -> Unit,
-    val onMic: (Boolean) -> Unit,
     val onZoom: (Float) -> Unit,
     /** 0 keeps the capture size. 720 and 540 scale the live picture down to that height. */
     val liveQuality: Int = 0,
@@ -100,7 +98,6 @@ data class LiveControls(
     val onLens: (String) -> Unit = {},
     // Hidden when the camera's capabilities say it has no flash / no speaker.
     val torchAvailable: Boolean = true,
-    val pushToTalkAvailable: Boolean = true,
     // The siren is a deliberate action, kept apart from the ordinary controls.
     val sirenAvailable: Boolean = false,
     val sirenOn: Boolean = false,
@@ -407,12 +404,6 @@ private fun Keys(controls: LiveControls, each: Modifier) {
             if (controls.torchOn) R.drawable.lucide_flashlight else R.drawable.lucide_flashlight_off,
             "Torch", each, on = controls.torchOn,
         ) { controls.onTorch(!controls.torchOn) }
-    }
-    if (controls.pushToTalkAvailable) {
-        ControlKey(
-            if (controls.micOn) R.drawable.lucide_mic else R.drawable.lucide_mic_off,
-            "Talk", each, on = controls.micOn,
-        ) { controls.onMic(!controls.micOn) }
     }
     if (controls.sirenAvailable) {
         ControlKey(

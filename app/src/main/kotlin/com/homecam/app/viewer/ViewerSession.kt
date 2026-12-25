@@ -198,14 +198,6 @@ class ViewerSession(
         )
     }
 
-    suspend fun setPushToTalk(active: Boolean) {
-        media.setMicrophoneEnabled(active)
-        client.rpc.request(
-            RpcMessage.Service.SESSION, Controls.Session.PUSH_TO_TALK,
-            com.homecam.proto.PushToTalk.newBuilder().setActive(active).build().toByteString(),
-        )
-    }
-
     fun close(reason: Bye.Reason = Bye.Reason.HANGUP) {
         _videos.value = emptyMap()
         media.close()

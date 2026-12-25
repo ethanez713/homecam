@@ -47,7 +47,6 @@ object CapabilityProvider {
             .addAllLenses(lenses.map { it.toProto(LensSource.resolutions(context, it)) })
             .addAllConcurrentLenses(ConcurrentPairs.read(context))
             .setAudioIn(pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE))
-            .setAudioOut(false)
             .setSoundDetection(pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE))
             .setContinuousRecording(true)
             .setHardwareEncoderTier(encoderTier())

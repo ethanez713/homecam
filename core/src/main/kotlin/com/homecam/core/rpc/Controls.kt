@@ -8,7 +8,7 @@ package com.homecam.core.rpc
 object Controls {
     object Session {
         const val CONFIG = 0
-        const val PUSH_TO_TALK = 1
+        // 1 belonged to a control older builds still send; reusing it would misread them.
         const val MANUAL_RECORD = 2
 
         // NOTIFICATION only: the camera pushes it to the requester when a manual clip

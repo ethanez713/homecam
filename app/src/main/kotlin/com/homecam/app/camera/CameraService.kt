@@ -606,8 +606,6 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         live.media?.setShown(shown)
     }
 
-    override fun setPushToTalk(active: Boolean) = Unit
-
     override suspend fun setResolution(resolution: com.homecam.proto.Resolution): SessionStatus =
         live.setResolution(resolution)
 
