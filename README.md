@@ -157,12 +157,6 @@ Instrumented tests need a device:
 
 Do not run that against a phone that is already paired. Gradle uninstalls the app when the instrumentation finishes, and the identity and the pairings are deleted with it. On a phone in use, install with `adb install -r` and run a single class with `am instrument`.
 
-`tools/test_observe.py` checks the log reviewer with the stdlib `unittest` runner:
-
-```sh
-python tools/test_observe.py
-```
-
 ## License
 
 [MIT](LICENSE). Copyright (c) 2026 Ethan Zhou.
