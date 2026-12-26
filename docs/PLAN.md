@@ -164,7 +164,8 @@ Surfaced in three places, because a log nobody looks at is not a control:
   apps on the phone cannot read them (T6).
 - **No second encryption layer at rest.** Android's file-based encryption already covers
   device theft, and a per-file key stored on the same phone would be security theatre.
-  This is a deliberate decision, not an omission.
+  This is a deliberate decision, not an omission. Clips recorded after a reboot and before
+  the first unlock wait in storage readable without the PIN until that unlock (`DECISIONS.md` D23).
 - **Push alerts carry ciphertext.** The camera encrypts `{event type, timestamp, clip id,
   thumbnail}` to the viewer's public key and posts the ciphertext to a random-topic
   push endpoint, signed inside the ciphertext so the viewer knows which camera wrote it. The

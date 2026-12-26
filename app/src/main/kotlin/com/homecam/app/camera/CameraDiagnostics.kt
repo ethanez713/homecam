@@ -2,6 +2,7 @@ package com.homecam.app.camera
 
 import android.content.Context
 import android.util.Log
+import com.homecam.app.data.ClipStore
 import com.homecam.core.diagnostics.DiagnosticsLines
 import com.homecam.core.diagnostics.DiagnosticsLog
 import com.homecam.core.diagnostics.PeerPath
@@ -43,8 +44,9 @@ class CameraDiagnostics(context: Context, directory: File = File(context.filesDi
 
     val run: String = DiagnosticsLines.newRunId()
 
-    fun start(reason: String, sirenInterrupted: Boolean = false) = event("service_start") {
+    fun start(reason: String, sirenInterrupted: Boolean = false, beforeUnlock: Boolean = false) = event("service_start") {
         put("reason", reason)
+        put("before_unlock", beforeUnlock)
         put("prev_run_unclean", lastRunWasKilled())
         put("siren_interrupted", sirenInterrupted)
     }
@@ -66,6 +68,12 @@ class CameraDiagnostics(context: Context, directory: File = File(context.filesDi
         put("gap_ms", gapMs)
         put("cap", cap.name.lowercase())
         put("effective_mode", effectiveMode.name)
+    }
+
+    fun clipsSealed(moved: ClipStore.Sealed) = event("clips_sealed") {
+        put("clips", moved.clips)
+        put("bytes", moved.bytes)
+        put("failed", moved.failed)
     }
 
     fun prune(plan: PrunePlan) = event("prune") {

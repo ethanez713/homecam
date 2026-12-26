@@ -1,6 +1,7 @@
 package com.homecam.app.camera
 
 import com.google.protobuf.ByteString
+import com.homecam.app.data.unlockedSinceBoot
 import com.homecam.app.AppGraph
 import com.homecam.app.data.ClipStore
 import com.homecam.app.data.toProto
@@ -129,7 +130,7 @@ class CameraServices(
         peer.register(RpcMessage.Service.MEDIA, Controls.Media.CLIP_DELETE) { request ->
             val ask = ClipDelete.parseFrom(request.payload)
             val deleted = clips().delete(ask.id)
-            if (!deleted) throw RpcException(RpcError.Code.NOT_FOUND, "no clip ${ask.id}")
+            if (!deleted) throw noClip(ask.id)
             graph.audit.record(
                 AuditEvent.Kind.CLIP_DELETED,
                 viewerFingerprint = viewerFingerprint,
@@ -218,7 +219,7 @@ class CameraServices(
             // not fit one WebSocket frame.
             val ask = ClipData.parseFrom(request.payload)
             val file = clips().file(ask.clipId)
-                ?: throw RpcException(RpcError.Code.NOT_FOUND, "no clip ${ask.clipId}")
+                ?: throw noClip(ask.clipId)
             if (ask.offset !in 0..file.length()) {
                 throw RpcException(RpcError.Code.INVALID_ARGUMENT, "no byte ${ask.offset} in ${ask.clipId}")
             }
@@ -450,6 +451,12 @@ class CameraServices(
             )
             updated.toByteString()
         }
+    }
+
+    private fun noClip(id: String) = if (graph.app.unlockedSinceBoot()) {
+        RpcException(RpcError.Code.NOT_FOUND, "no clip $id")
+    } else {
+        RpcException(RpcError.Code.UNAVAILABLE, "clips from before the restart open once the camera phone is unlocked")
     }
 
     private fun lensIds(): Collection<String> = LensSource.lenses(graph.app).map { it.id }

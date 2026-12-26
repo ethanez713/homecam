@@ -19,7 +19,7 @@ class ClipPruneWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     override suspend fun doWork(): Result {
         val graph = AppGraph.get(applicationContext)
-        val store = ClipStore(applicationContext, graph.database.clips())
+        val store = ClipStore.ofCamera(graph)
         store.prune(graph.settings.current.retention)
         return Result.success()
     }

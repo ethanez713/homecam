@@ -50,9 +50,12 @@ import java.util.ArrayDeque
  */
 @OptIn(UnstableApi::class)
 class ClipRecorder(
-    private val clipsDir: File,
+    /** Asked at each clip, because the first unlock after a boot changes where the next one goes. */
+    private val clipsDir: () -> File,
     config: Config = Config(),
 ) : VideoSink {
+
+    constructor(clipsDir: File, config: Config = Config()) : this({ clipsDir }, config)
 
     data class Config(
         val width: Int = 1920,
@@ -238,7 +241,7 @@ class ClipRecorder(
             Log.w(TAG, "no encoded format yet; clip $id skipped")
             return null
         }
-        val file = File(clipsDir, "$id.mp4")
+        val file = File(clipsDir(), "$id.mp4")
         file.parentFile?.mkdirs()
 
         val stream = FileOutputStream(file)

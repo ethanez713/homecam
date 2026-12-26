@@ -82,5 +82,7 @@ interface ClipDao {
     @Query("SELECT startedAtMs, labels FROM clips WHERE startedAtMs BETWEEN :sinceMs AND :untilMs")
     suspend fun labelsBetween(sinceMs: Long, untilMs: Long): List<ClipLabels>
     @Query("DELETE FROM clips WHERE id = :id") suspend fun delete(id: String)
+    /** @return 0 when the clip was deleted meanwhile. */
+    @Query("UPDATE clips SET path = :path WHERE id = :id") suspend fun setPath(id: String, path: String): Int
     @Query("UPDATE clips SET pinned = :pinned WHERE id = :id") suspend fun setPinned(id: String, pinned: Boolean)
 }

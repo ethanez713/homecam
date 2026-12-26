@@ -31,7 +31,7 @@ class RuntimeStatusProvider(private val graph: AppGraph, private val node: Camer
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val tenthsOfDegrees = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
 
-        val stat = StatFs(graph.app.filesDir.absolutePath)
+        val stat = StatFs(graph.state.filesDir.absolutePath)
 
         return RuntimeStatus.newBuilder()
             .setBatteryPercent(if (level >= 0 && scale > 0) level * 100f / scale else -1f)

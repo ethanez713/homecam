@@ -1,6 +1,7 @@
 package com.homecam.app.camera
 
 import android.content.Context
+import com.homecam.app.AppGraph
 import com.homecam.core.lens.LensEntry
 import com.homecam.proto.LensPair
 import com.homecam.proto.Resolution
@@ -20,17 +21,19 @@ object ConcurrentPairs {
     data class Proven(val cameraIds: List<String>, val width: Int, val height: Int)
 
     fun read(context: Context): List<LensPair> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptyList()
+        val raw = prefs(context).getString(KEY, null) ?: return emptyList()
         return runCatching { decode(raw) }.getOrDefault(emptyList())
     }
 
     /** Replaces whatever was stored. A run that proved nothing clears the previous pairs. */
     fun record(context: Context, lenses: List<LensEntry>, proven: List<Proven>) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
+        prefs(context).edit()
             .putString(KEY, encode(pairsOf(lenses, proven)))
             .commit()
     }
+
+    private fun prefs(context: Context) =
+        AppGraph.get(context).state.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun pairsOf(lenses: List<LensEntry>, proven: List<Proven>): List<LensPair> {
         val best = linkedMapOf<Pair<String, String>, Proven>()

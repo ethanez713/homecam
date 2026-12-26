@@ -1,8 +1,10 @@
 package com.homecam.app.camera
 
 import androidx.lifecycle.LifecycleService
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -14,6 +16,7 @@ import com.homecam.app.net.Signaling
 import com.homecam.app.net.SignalingServer
 import com.homecam.app.alerts.Alerts
 import com.homecam.app.data.ClipStore
+import com.homecam.app.data.unlockedSinceBoot
 import com.homecam.app.detect.AudioDetectionPipeline
 import com.homecam.app.detect.DetectionPipeline
 import com.homecam.app.media.CameraXVideoCapturer
@@ -80,15 +83,15 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
     private val screen = ScreenDimmer().also { ScreenDimmer.attach(it) }
     private lateinit var throttle: ThermalThrottle
     private lateinit var alerts: Alerts
-    private val siren by lazy { Siren(this) }
+    private val siren by lazy { Siren(graph.state) }
     @Volatile private var secondaryPaused = false
     /** What onCreate already applied, so the first settings replay is not a second change. */
     private var privacyApplied = false
 
     override fun onCreate() {
         super.onCreate()
-        val sirenInterrupted = Siren.recoverInterrupted(this)
         graph = AppGraph.get(this)
+        val sirenInterrupted = Siren.recoverInterrupted(graph.state)
         node = graph.cameraNode
         privacyApplied = graph.settings.current.privacyMode
         rotation = RotationControl(
@@ -97,7 +100,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             sensor = PhoneAngleSensor(this),
             log = graph.diagnostics::rotation,
         )
-        graph.diagnostics.start(startReason, sirenInterrupted = sirenInterrupted)
+        graph.diagnostics.start(startReason, sirenInterrupted, beforeUnlock = !unlockedSinceBoot())
         startReason = "restart"
         notifications = CameraNotifications(this, { graph.settings.current.alias }, ::privacyOn)
         notifications.createChannels()
@@ -110,7 +113,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             notifications.showPaused()
         }
 
-        clips = ClipStore(this, graph.database.clips())
+        clips = ClipStore.ofCamera(graph)
         live = LiveView(this, graph, LiveHost(), lifecycleScope)
         spotlight = Spotlight(
             lenses = { lenses.all },
@@ -176,7 +179,8 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
             if (privacyApplied) it.setPrivacy(true) else it.sync()
         }
         WebRtc.capturedAudio = { audioDetection.onLiveSamples(it) }
-        ClipPruneWorker.schedule(this)
+        registerReceiver(firstUnlock, IntentFilter(Intent.ACTION_USER_UNLOCKED))
+        if (unlockedSinceBoot()) onUnlocked()
         observeArming()
         observeLens()
         observeRecordingMode()
@@ -193,6 +197,18 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
         runningInstance = this
         running.value = true
         watchFrames()
+    }
+
+    private val firstUnlock = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            onUnlocked()
+        }
+    }
+
+    /** What ordinary app storage has to be readable for: the worker's own database, and sealed clips. */
+    private fun onUnlocked() {
+        runCatching { ClipPruneWorker.schedule(this) }.onFailure { graph.diagnostics.error("prune_schedule", it.message) }
+        graph.scope.launch { clips.sealFinished()?.let(graph.diagnostics::clipsSealed) }
     }
 
     private fun startServer() {
@@ -233,6 +249,7 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
 
     override fun onDestroy() {
         if (runningInstance === this) runningInstance = null
+        unregisterReceiver(firstUnlock)
         rotation.stop()
         running.value = false
         blind.value = false
@@ -282,10 +299,19 @@ class CameraService : LifecycleService(), MediaController, SignalingServer.Liste
                 // Blindness is fifteen seconds without a frame, so the rollover tick
                 // already wakes often enough to notice it.
                 watchFrames()
-                if (ticks % HEARTBEAT_EVERY_TICKS == 0) emitHeartbeat()
+                if (ticks % HEARTBEAT_EVERY_TICKS == 0) {
+                    emitHeartbeat()
+                    pruneBeforeUnlock()
+                }
                 ticks++
             }
         }
+    }
+
+    /** The prune worker cannot run until the phone is unlocked. */
+    private fun pruneBeforeUnlock() {
+        if (unlockedSinceBoot()) return
+        graph.scope.launch { graph.diagnostics.prune(clips.prune(graph.settings.current.retention)) }
     }
 
     /** A periodic health line so a soak failure can be correlated with the state at the time. */

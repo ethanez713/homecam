@@ -31,7 +31,7 @@ class Recorder(
     var lensId: String = "",
     config: ClipRecorder.Config = ClipRecorder.Config(),
 ) {
-    private val recorder = ClipRecorder(clips.directory, config)
+    private val recorder = ClipRecorder({ clips.directory }, config)
 
     val config: ClipRecorder.Config get() = recorder.config
 
@@ -76,6 +76,7 @@ class Recorder(
                 )
                 graph.diagnostics.prune(clips.prune(graph.settings.current.retention))
                 if (shouldKeepRecording()) beginClip()
+                clips.sealFinished()?.let(graph.diagnostics::clipsSealed)
             }
         }
     }

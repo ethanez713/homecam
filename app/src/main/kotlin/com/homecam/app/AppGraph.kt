@@ -9,6 +9,8 @@ import com.homecam.app.crypto.DeviceIdentity
 import com.homecam.app.data.AuditLog
 import com.homecam.app.data.HomecamDatabase
 import com.homecam.app.data.SettingsStore
+import com.homecam.app.data.StateStorage
+import com.homecam.app.data.unlockedSinceBoot
 import com.homecam.app.viewer.ViewerNode
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -22,10 +24,12 @@ import kotlinx.coroutines.SupervisorJob
 class AppGraph private constructor(context: Context) {
 
     val app: Context = context.applicationContext
-    val identity: DeviceIdentity = DeviceIdentity.get()
-    val database: HomecamDatabase = HomecamDatabase.get(app)
-    val audit: AuditLog = AuditLog(database.audit(), java.io.File(app.filesDir, "audit-head.bin"))
-    val settings: SettingsStore = SettingsStore(app)
+    val identity: DeviceIdentity = DeviceIdentity.get(mayCreate = app.unlockedSinceBoot())
+    /** For reading and writing this phone's state; [app] is for everything else. */
+    val state: Context = StateStorage.open(app)
+    val database: HomecamDatabase = HomecamDatabase.get(state)
+    val audit: AuditLog = AuditLog(database.audit(), java.io.File(state.filesDir, "audit-head.bin"))
+    val settings: SettingsStore = SettingsStore(state)
 
     /** For work that outlives a screen. One job failing, on a full disk say, must not end the process and the recording. */
     val scope = CoroutineScope(
@@ -34,7 +38,7 @@ class AppGraph private constructor(context: Context) {
     )
 
     /** Persistent camera diagnostics; one run id per process. */
-    val diagnostics: CameraDiagnostics by lazy { CameraDiagnostics(app) }
+    val diagnostics: CameraDiagnostics by lazy { CameraDiagnostics(state) }
 
     /** Persistent viewer alert-delivery log; one run id per process. */
     val viewerDiagnostics: ViewerDiagnostics by lazy { ViewerDiagnostics(app) }

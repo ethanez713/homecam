@@ -426,3 +426,21 @@ A refused alert shows the same "Check your camera" as a body that does not open,
 claimed, and `refused` on the `alert` line in `viewer.jsonl` says why. Do not make refusal silent:
 a missed alert costs more than a nudge. For the same reason a camera that cannot sign sends the
 content-free ping, not an unsigned alert.
+
+## D23 — A camera's state is readable before the first unlock, its clips are not
+
+Android keeps ordinary app storage sealed after a reboot until somebody enters the PIN. A camera
+that waits for that is off after every power cut, so the camera role keeps its database, settings,
+audit marker and diagnostics in device-protected storage, which is readable from boot. Capture
+never starts without the privacy masks, which is why the settings had to move and not be defaulted.
+
+The cost falls on one state only: a phone taken while it has been restarted and not yet unlocked.
+Whoever holds it can read the viewers' labels, public keys and alert topics, the access history and
+the settings. They cannot act as the camera, because its identity key does not leave the keystore.
+A phone that has been unlocked since it booted protects both kinds of storage equally.
+
+Clips keep the stronger protection. Those recorded before the first unlock wait in open storage and
+are copied into sealed storage at that unlock, one at a time, so the move needs one clip's worth of
+spare space. While the phone is locked a sealed clip looks missing, so retention, clean-up and
+delete leave its record alone. Pairing still needs an unlocked phone, and a viewer's state stays
+sealed: that phone is unlocked daily and gains nothing.

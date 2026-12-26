@@ -13,6 +13,7 @@ import com.homecam.app.alerts.AlertPreferences
 import com.homecam.app.alerts.AlertSubscriber
 import com.homecam.app.camera.CameraService
 import com.homecam.app.camera.ResumeCameraActivity
+import com.homecam.app.data.StateStorage
 
 /**
  * Brings the phone's role back up after a reboot or an app update (`PLAN.md` §9.3). A
@@ -28,9 +29,13 @@ import com.homecam.app.camera.ResumeCameraActivity
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
-            intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
-        ) return
+        when (intent.action) {
+            // Followed by BOOT_COMPLETED at the first unlock, which brings up whatever could not start here.
+            Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED ->
+                if (!StateStorage.canStart(context)) return
+            Intent.ACTION_BOOT_COMPLETED -> if (CameraService.isRunning.value && !CameraService.isBlind.value) return
+            else -> return
+        }
 
         when (RoleStore(context).role) {
             Role.CAMERA -> if (Settings.canDrawOverlays(context)) {

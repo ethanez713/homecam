@@ -15,7 +15,7 @@ class TailnetMonitor(
     private val graph: AppGraph,
     private val onAlert: (TailnetAlert) -> Unit,
 ) {
-    private val prefs = graph.app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs = graph.state.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private var storedSeen = prefs.getBoolean(KEY_SEEN, false)
     private var storedAnnouncedDown = prefs.getBoolean(KEY_ANNOUNCED_DOWN, false)
     private val policy = TailnetAlertPolicy(seen = storedSeen, announcedDown = storedAnnouncedDown)

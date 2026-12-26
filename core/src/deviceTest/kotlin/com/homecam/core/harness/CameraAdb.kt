@@ -141,7 +141,7 @@ internal class CameraAdb(private val serial: String) {
     companion object {
         const val PACKAGE = "com.homecam.app"
         private const val INVITE = "files/gate-sec-invite.txt"
-        private const val DIAGNOSTICS = "files/diagnostics/camera.jsonl"
+        private const val DIAGNOSTICS = "/data/user_de/0/com.homecam.app/files/diagnostics/camera.jsonl"
         private val TEMPS = AtomicInteger()
 
         private fun sdkAdb(): String {

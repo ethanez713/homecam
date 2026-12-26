@@ -4,11 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.util.Log
+import com.homecam.app.AppGraph
 import com.homecam.app.media.ClipRecorder
 import com.homecam.core.retention.ClipRef
 import com.homecam.core.retention.PrunePlan
 import com.homecam.core.retention.RetentionLimits
 import com.homecam.core.retention.RetentionPlanner
+import com.homecam.core.storage.copyDurably
 import com.homecam.proto.Clip
 import com.homecam.proto.RetentionPolicy
 import kotlinx.coroutines.sync.Mutex
@@ -21,15 +23,64 @@ import java.io.FileOutputStream
  * another app on the phone cannot read them (§2.8, T6). There is deliberately no second
  * encryption layer: Android's file-based encryption already covers device theft, and a
  * per-file key stored on the same phone would be security theatre.
+ *
+ * That encryption is what a clip recorded before the first unlock after a boot cannot have
+ * yet, because [sealed] is unreadable then. Such a clip waits in [beforeUnlock] until
+ * [sealFinished] moves it, so a thief who takes the locked phone gets only what was
+ * recorded since it booted.
  */
 class ClipStore(
-    context: Context,
     private val dao: ClipDao,
-    val directory: File = File(context.filesDir, "clips"),
+    private val sealed: File,
+    private val beforeUnlock: File?,
+    private val unlocked: () -> Boolean,
 ) {
 
-    init {
-        directory.mkdirs()
+    constructor(context: Context, dao: ClipDao, directory: File = File(context.filesDir, "clips")) :
+        this(dao, directory, beforeUnlock = null, unlocked = { true })
+
+    /** Where the next clip goes. */
+    val directory: File
+        get() = (if (beforeUnlock == null || unlocked()) sealed else beforeUnlock).apply { mkdirs() }
+
+    /** A sealed clip looks missing, so nothing may conclude from its file that it is gone. */
+    private fun reachable(clip: ClipEntity) = unlocked() || File(clip.path).parentFile == beforeUnlock
+
+    data class Sealed(val clips: Int, val bytes: Long, val failed: Int)
+
+    private val sealing = Mutex()
+
+    /** Moves the clips recorded before the first unlock into [sealed]. Null when there was nothing to do. */
+    suspend fun sealFinished(): Sealed? {
+        if (beforeUnlock == null || !unlocked() || !sealing.tryLock()) return null
+        try {
+            val waiting = dao.all().filter { File(it.path).parentFile == beforeUnlock }
+            if (waiting.isEmpty()) return null
+            var bytes = 0L
+            var failed = 0
+            for (clip in waiting) {
+                runCatching { seal(clip) }
+                    .onSuccess { bytes += it }
+                    .onFailure { failed++; Log.w(TAG, "could not seal clip ${clip.id}", it) }
+            }
+            return Sealed(waiting.size - failed, bytes, failed)
+        } finally {
+            sealing.unlock()
+        }
+    }
+
+    private suspend fun seal(clip: ClipEntity): Long {
+        val from = File(clip.path)
+        val to = File(sealed, from.name)
+        copyDurably(from, to)
+        thumbnailFile(from).takeIf { it.exists() }?.let { copyDurably(it, thumbnailFile(to)) }
+        if (dao.setPath(clip.id, to.absolutePath) == 0) {
+            to.delete()
+            thumbnailFile(to).delete()
+        }
+        from.delete()
+        thumbnailFile(from).delete()
+        return clip.sizeBytes
     }
 
     private val pruneLock = Mutex()
@@ -63,7 +114,7 @@ class ClipStore(
     suspend fun setPinned(id: String, pinned: Boolean) = dao.setPinned(id, pinned)
 
     suspend fun delete(id: String): Boolean {
-        val clip = dao.byId(id) ?: return false
+        val clip = dao.byId(id)?.takeIf(::reachable) ?: return false
         val file = File(clip.path)
         file.delete()
         thumbnailFile(file).delete()
@@ -112,7 +163,7 @@ class ClipStore(
      */
     suspend fun prune(policy: RetentionPolicy): PrunePlan = pruneLock.withLock {
         val limits = policy.toRetentionLimits()
-        val clips = dao.all().map { it.toRef() }
+        val clips = dao.all().filter(::reachable).map { it.toRef() }
         val plan = RetentionPlanner.plan(
             clips = clips,
             limits = limits,
@@ -146,7 +197,7 @@ class ClipStore(
         val known = HashSet<String>()
         dao.all().forEach { known += it.path; known += thumbnailFile(File(it.path)).absolutePath }
         val abandonedBefore = System.currentTimeMillis() - ORPHAN_GRACE_MS
-        directory.listFiles()?.forEach { file ->
+        listOfNotNull(sealed.takeIf { unlocked() }, beforeUnlock).flatMap { it.listFiles().orEmpty().toList() }.forEach { file ->
             if (file.absolutePath in known || file.lastModified() >= abandonedBefore) return@forEach
             val adopted = file.name.endsWith(".mp4") && adoptIfPlayable(file) != null
             if (!adopted) file.delete()
@@ -184,7 +235,7 @@ class ClipStore(
      * belongs to a file still being written.
      */
     private suspend fun removeRowsWithoutFiles() {
-        dao.all().filter { !File(it.path).let { file -> file.exists() && file.length() > 0 } }.forEach {
+        dao.all().filter(::reachable).filter { !File(it.path).let { file -> file.exists() && file.length() > 0 } }.forEach {
             Log.w(TAG, "dropping clip row ${it.id}: its file is missing or empty")
             thumbnailFile(File(it.path)).delete()
             dao.delete(it.id)
@@ -209,6 +260,13 @@ class ClipStore(
     }
 
     companion object {
+        fun ofCamera(graph: AppGraph) = ClipStore(
+            graph.database.clips(),
+            sealed = File(graph.app.filesDir, "clips"),
+            beforeUnlock = File(graph.app.createDeviceProtectedStorageContext().filesDir, "clips"),
+            unlocked = graph.app::unlockedSinceBoot,
+        )
+
         /** The most recent prune in this process, whichever store ran it; health reads it. */
         @Volatile var lastPlan: PrunePlan? = null
             private set

@@ -61,7 +61,7 @@ abstract class HomecamDatabase : RoomDatabase() {
 
         fun get(context: Context): HomecamDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
-                context.applicationContext,
+                context,
                 HomecamDatabase::class.java,
                 "homecam.db",
             ).addMigrations(*MIGRATIONS).build().also { instance = it }

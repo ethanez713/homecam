@@ -57,16 +57,21 @@ class DeviceIdentity private constructor(
 
         @Volatile private var cached: DeviceIdentity? = null
 
-        fun get(): DeviceIdentity = cached ?: synchronized(this) {
-            cached ?: load().also { cached = it }
+        /**
+         * [mayCreate] is false before the first unlock after a boot: a key that cannot be
+         * read then must stop the camera, since replacing it would unpair every viewer.
+         */
+        fun get(mayCreate: Boolean = true): DeviceIdentity = cached ?: synchronized(this) {
+            cached ?: load(mayCreate).also { cached = it }
         }
 
-        private fun load(): DeviceIdentity {
+        private fun load(mayCreate: Boolean): DeviceIdentity {
             val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
             val existing = keyStore.getEntry(ALIAS, null) as? KeyStore.PrivateKeyEntry
             if (existing != null) {
                 return DeviceIdentity(existing.privateKey, existing.certificate as X509Certificate)
             }
+            check(mayCreate) { "the identity key is not readable before the first unlock" }
             return generate(strongBox = true)
                 ?: generate(strongBox = false)
                 ?: error("the Keystore refused to generate an identity key")
